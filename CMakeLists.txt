@@ -97,12 +97,15 @@ else()
 endif()
 
 # The ISA flags of `KACHE_HASH_ARCH`. Under Rosetta, which can't run the native CPU's code, `native` targets Haswell's
-# AVX2. x86-64-v4's generic tuning leaves GCC free to vectorize loops with 512-bit vectors; its builds prefer 256-bit
-# ones, as GCC's tunings for Intel's AVX-512 CPUs do, which makes positive queries 13–16% faster on Cascade Lake.
+# AVX2. AArch64 compilers take the native CPU as `-mcpu`: not all of them take it as `-march`. x86-64-v4's generic
+# tuning leaves GCC free to vectorize loops with 512-bit vectors; its builds prefer 256-bit ones, as GCC's tunings for
+# Intel's AVX-512 CPUs do, which makes positive queries 13–16% faster on Cascade Lake.
 set(ARCH_FLAGS_V4 -march=x86-64-v4 -mprefer-vector-width=256)
 if(KACHE_HASH_ARCH STREQUAL "native")
     if(APPLE AND CMAKE_OSX_ARCHITECTURES STREQUAL "x86_64" AND CMAKE_HOST_SYSTEM_PROCESSOR STREQUAL "arm64")
         set(ARCH_FLAGS -march=haswell)
+    elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|arm64|ARM64")
+        set(ARCH_FLAGS -mcpu=native)
     else()
         set(ARCH_FLAGS -march=native)
     endif()
@@ -213,8 +216,8 @@ include(GNUInstallDirs)
 
 
 # The table as a header-only library, for other projects to link. It carries what its headers need: C++20, threads, and
-# the include path; the headers set their own definitions. Optimization and ISA flags (AVX2 at least) are the linking
-# project's own.
+# the include path; the headers set their own definitions. Optimization and ISA flags (AVX2 at least, on x86-64) are the
+# linking project's own.
 add_library(kache_hash INTERFACE)
 add_library(kache_hash::kache_hash ALIAS kache_hash)
 target_include_directories(kache_hash INTERFACE $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>

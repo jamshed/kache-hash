@@ -5,10 +5,9 @@
 
 
 #include "config.hpp"
+#include "arch.hpp"
 
 #include <atomic>
-
-#include <immintrin.h>
 
 
 namespace kache_hash
@@ -45,7 +44,7 @@ inline void Spin_Lock::lock()
     // take the line from the holder.
     while(lock_.test_and_set(std::memory_order_acquire))
         while(lock_.test(std::memory_order_relaxed))
-            _mm_pause();
+            kache_hash::cpu_relax();
 }
 
 
