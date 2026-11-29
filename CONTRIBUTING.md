@@ -11,8 +11,9 @@ ctest --test-dir build -L quick -j 8
 ```
 
 - The tests' labels: `quick`, on the inputs in `test/data/`, in a few minutes; `examples`, the examples on those inputs; `full`, on the datasets of `scripts/fetch-data.sh small` in `data/`; and `consumer`, projects built against installs of *k*ache-hash and against its sources.
+- `KACHE_HASH_TEST_DATA` points the `full` tests at datasets elsewhere, `KACHE_HASH_TEST_THREADS` sets the concurrent tests' threads, all the CPUs by default, and `-DKACHE_HASH_BUILD_TESTS=OFF` leaves the tests out, and with them their need of zlib.
 - The sanitizers: `-DASAN=ON -DUBSAN=ON`, with Clang, and `-DTSAN=ON`, alone.
-- On Apple silicon, `test/check.sh quick` builds for x86-64 and runs the tests under Rosetta.
+- `test/check.sh [quick|full|consumer]` runs a label's tests in `build-local/check`; on Apple silicon, it builds for x86-64 and runs them under Rosetta.
 - The Rust crates, from `rust/`: `cargo test --workspace` and `cargo clippy --workspace --all-targets -- -D warnings`.
 - The documentation site: `pip install -r docs/requirements.txt`, Doxygen, and `docs/build.sh`, into `build-docs/site`.
 
