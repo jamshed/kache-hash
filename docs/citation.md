@@ -19,4 +19,4 @@ The repository's `CITATION.cff` gives the software's citation too, which GitHub 
 ## License
 
 *k*ache-hash is distributed under the BSD 3-Clause License.
-The files it includes from other projects keep their licenses: xxHash is under the BSD 2-Clause License, kseq under the MIT License, and the benchmarks' `FindJemalloc.cmake` under the Boost Software License 1.0.
+[NOTICE](https://github.com/jamshed/kache-hash/blob/main/NOTICE) lists the third-party components and their licenses.
