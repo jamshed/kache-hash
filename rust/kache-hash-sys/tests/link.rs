@@ -1,5 +1,6 @@
-// Checks that the bindings match the library they link: its version is the crate's, its default options and
-// statistics come through as the header lays them out, and a set takes and counts a sequence's k-mers.
+// Checks that the bindings match the library they link: its version is the crate's, its tables run on AVX2 or AVX-512,
+// as `KACHE_HASH_EXPECT_ISA` says if set, its default options and statistics come through as the header lays them out,
+// and a set takes and counts a sequence's k-mers.
 
 use kache_hash_sys::*;
 use std::ffi::CStr;
@@ -10,6 +11,16 @@ fn version() {
     // SAFETY: `kache_version` returns a static C string.
     let v = unsafe { CStr::from_ptr(kache_version()) };
     assert_eq!(v.to_str().unwrap(), env!("CARGO_PKG_VERSION"));
+}
+
+#[test]
+fn isa() {
+    // SAFETY: `kache_isa` returns a static C string.
+    let isa = unsafe { CStr::from_ptr(kache_isa()) }.to_str().unwrap();
+    assert!(isa == "avx2" || isa == "avx512", "{isa}");
+    if let Ok(expected) = std::env::var("KACHE_HASH_EXPECT_ISA") {
+        assert_eq!(isa, expected);
+    }
 }
 
 #[test]

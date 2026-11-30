@@ -4,6 +4,7 @@
 
 
 
+#include "config.hpp"
 #include "Spin_Lock.hpp"
 #include "utility.hpp"
 #include "xxHash.hpp"
@@ -19,6 +20,7 @@
 
 namespace kache_hash
 {
+KACHE_HASH_ABI_BEGIN
 
 
 // Hasher for objects of type `T_`.
@@ -345,6 +347,7 @@ inline bool Concurrent_Hash_Table<T_key_, T_val_, T_hasher_>::Iterator::next(T_k
 }
 
 
+KACHE_HASH_ABI_END
 }
 
 

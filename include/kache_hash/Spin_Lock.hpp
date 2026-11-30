@@ -4,10 +4,16 @@
 
 
 
+#include "config.hpp"
+
 #include <atomic>
 
 #include <immintrin.h>
 
+
+namespace kache_hash
+{
+KACHE_HASH_ABI_BEGIN
 
 // A lightweight lock-free mutex class.
 // It is based on `std::atomic_flag`, which is guaranteed to be a lock-free atomic construct .
@@ -52,6 +58,9 @@ inline void Spin_Lock::unlock()
     lock_.clear(std::memory_order_release);
 }
 
+
+KACHE_HASH_ABI_END
+}
 
 
 #endif

@@ -20,6 +20,7 @@
 
 namespace kache_hash
 {
+KACHE_HASH_ABI_BEGIN
 
 
 // Describes the `k`-mers of up to `L` stretches of ACGT bases at once, one per
@@ -275,6 +276,7 @@ inline void Kmer_Lanes<k, l>::minimizer_hashes(const uint64_t* const x, const st
 }
 
 
+KACHE_HASH_ABI_END
 }
 
 

@@ -335,3 +335,12 @@ fn version() {
     // The crate and its C library release together.
     assert_eq!(kache_hash::version(), env!("CARGO_PKG_VERSION"));
 }
+
+#[test]
+fn isa() {
+    let isa = kache_hash::isa();
+    assert!(isa == "avx2" || isa == "avx512", "{isa}");
+    if let Ok(expected) = std::env::var("KACHE_HASH_EXPECT_ISA") {
+        assert_eq!(isa, expected);
+    }
+}

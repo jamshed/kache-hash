@@ -36,6 +36,7 @@
 
 namespace kache_hash
 {
+KACHE_HASH_ABI_BEGIN
 
 
 #define KACHE_HASH_LIKELY(cond)     __builtin_expect(cond, 1)
@@ -2760,6 +2761,7 @@ inline auto Streaming_Kmer_Hash_Table<k, mt_, T_, l>::key_distribution() const -
 }
 
 
+KACHE_HASH_ABI_END
 }
 
 

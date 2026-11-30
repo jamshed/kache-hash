@@ -493,6 +493,13 @@ static std::size_t check_counter(const std::string& dir, const std::size_t T)
     const bool sup = (Kmer_Set_Counter::supports(31) && !Kmer_Set_Counter::supports(25));
     std::printf("counter unsupported arguments: %zu of 3 fail, supports(31) and not (25): %s\n", caught, sup ? "yes" : "NO");
     fail += (caught != 3 || !sup);
+
+    // The ISA that the tables run on, as in the C interface's test.
+    const char* const isa_exp = std::getenv("KACHE_HASH_EXPECT_ISA");
+    const std::string isa = Kmer_Set_Counter::isa();
+    const bool isa_ok = (isa == "avx2" || isa == "avx512") && (isa_exp == nullptr || isa == isa_exp);
+    std::printf("counter tables run on %s  %s\n", isa.c_str(), isa_ok ? "ok" : "<-- WRONG");
+    fail += !isa_ok;
     return fail;
 }
 

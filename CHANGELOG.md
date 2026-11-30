@@ -12,9 +12,11 @@ Notable changes to *k*ache-hash, by release.
 - A compile-time error when AVX2 is missing.
 - Installation through CMake: the headers, the libraries, the CMake package `kache_hash` with its components `capi` and `counter`, and the pkg-config files `kache_hash` and `kache_capi`.
 - Shared libraries, with `BUILD_SHARED_LIBS`, which export the symbols of their interfaces only.
-- `KACHE_HASH_ARCH`, the ISA that the libraries compile for: `native`, the default, `x86-64-v3`, `x86-64-v4`, or `none`.
+- `KACHE_HASH_ARCH`, the ISA that the libraries compile for: `native`, the default, `x86-64-v3`, `x86-64-v4`, `dispatch`, or `none`.
+  A dispatching build, the default under conda-build and cibuildwheel, compiles the libraries' tables for x86-64-v3 and for x86-64-v4, and runs the latter on CPUs with AVX-512, unless the environment variable `KACHE_HASH_ISA` is `avx2`.
 - `kache_version()` in the C interface, and `version()` in the Rust crate.
-- Continuous integration on GitHub Actions: the quick tests with GCC 11–14 and Clang 12–18, in Release and Debug, on Linux and on an Intel Mac; under ASan and UBSan; and for AVX-512 under Intel's SDE; the consumers; and the Rust crates' tests, lints, docs, and packages, also on their least Rust, 1.85.
+- `kache_isa()` in the C interface, `Kmer_Set_Counter::isa()`, and `isa()` in the Rust crate, which return the ISA that the tables run: `"avx2"` or `"avx512"`.
+- Continuous integration on GitHub Actions: the quick tests with GCC 11–14 and Clang 12–18, in Release and Debug, on Linux and on an Intel Mac, and of dispatching builds; under ASan and UBSan; and for AVX-512, and the dispatching builds' choices with and without it, under Intel's SDE; the consumers; and the Rust crates' tests, lints, docs, and packages, also on their least Rust, 1.85.
 - `TSAN`, a build option for ThreadSanitizer, and a check that the headers', the Rust crates', and `CITATION.cff`'s versions agree.
 - Tests for CTest, which `KACHE_HASH_BUILD_TESTS` builds, in top-level builds by default: `quick` ones on small inputs in `test/data/` (248 KB, from `test/data/make-fixtures.py`), `full` ones on the datasets of `scripts/fetch-data.sh small`, and `consumer` ones on installs and sources.
 - The Rust crate `kache-hash`, with the safe interface that was `kache-hash-sys`'s, and examples that count the k-mers of a FASTA or FASTQ file from many threads, and tell the k-mers of reads in a reference's strands.
@@ -37,9 +39,11 @@ Notable changes to *k*ache-hash, by release.
 - `UBSAN` builds stop at undefined behavior, rather than report it and go on.
 - The README introduces the library and its installation, and leaves the details to the documentation.
 - The crate `kache-hash-sys` holds the raw bindings to the C interface alone; their safe interface moved to the crate `kache-hash`, so `use kache_hash_sys::...` becomes `use kache_hash::...`.
-- `kache-hash-sys` compiles the C interface's library with the `cc` crate, without CMake, from its package's copy of the sources or from the repository's tree: for x86-64-v3 by default, for the native CPU if rustc targets it, for x86-64-v4 if rustc's target features include AVX-512's, or for the ISA that `KACHE_HASH_ARCH` names.
+- `kache-hash-sys` compiles the C interface's library with the `cc` crate, without CMake, from its package's copy of the sources or from the repository's tree: for both x86-64-v3 and x86-64-v4 by default, dispatching between them, for the native CPU if rustc targets it, for x86-64-v4 if rustc's target features include AVX-512's, or for the ISA that `KACHE_HASH_ARCH` names.
   It compiled the library through *k*ache-hash's CMake before, for the native CPU.
 - The Rust crates take Rust 1.85 at least.
+- The headers' code is in an inline namespace of the ISA it compiles for, `kache_hash::avx2` or `kache_hash::avx512`, so that the libraries hold both builds; names in `kache_hash` still find it, but units compiled with and without AVX-512 no longer share the table's types.
+  `Spin_Lock` moved from the global namespace into `kache_hash`.
 - *k*ache-hash is now under the BSD 3-Clause License, relicensed from the GNU General Public License v3.0 with the agreement of everyone who has contributed to it.
   Its releases up to v0.7.1 stay under the GPL.
 

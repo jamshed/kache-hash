@@ -39,16 +39,17 @@ option(KACHE_HASH_BUILD_TESTS "Build the tests, for CTest; top-level builds only
 option(KACHE_HASH_BUILD_EXAMPLES "Build the examples, which CTest runs with the tests; top-level builds only." ${KACHE_HASH_TOP_LEVEL})
 
 # The ISA of the compiled targets, i.e. the libraries, the benchmarks and the tools: `native`, the building CPU's, by
-# default; `x86-64-v3` (AVX2) or `x86-64-v4` (AVX-512), for binaries that run on other CPUs, with `x86-64-v3` the default
-# under conda-build and cibuildwheel; or `none`, for the toolchain's flags alone. The header-only library takes its
-# consumers' flags.
+# default; `x86-64-v3` (AVX2) or `x86-64-v4` (AVX-512), for binaries that run on other CPUs; `dispatch`, for libraries
+# that hold the tables' builds for both and pick one at runtime, by the CPU, the default under conda-build and
+# cibuildwheel, with the other targets for x86-64-v3; or `none`, for the toolchain's flags alone. The header-only library
+# takes its consumers' flags.
 if(DEFINED ENV{CONDA_BUILD} OR DEFINED ENV{CIBUILDWHEEL})
-    set(KACHE_HASH_ARCH_DEFAULT x86-64-v3)
+    set(KACHE_HASH_ARCH_DEFAULT dispatch)
 else()
     set(KACHE_HASH_ARCH_DEFAULT native)
 endif()
-set(KACHE_HASH_ARCH ${KACHE_HASH_ARCH_DEFAULT} CACHE STRING "ISA of the compiled targets: native, x86-64-v3, x86-64-v4 or none.")
-set_property(CACHE KACHE_HASH_ARCH PROPERTY STRINGS native x86-64-v3 x86-64-v4 none)
+set(KACHE_HASH_ARCH ${KACHE_HASH_ARCH_DEFAULT} CACHE STRING "ISA of the compiled targets: native, x86-64-v3, x86-64-v4, dispatch, or none.")
+set_property(CACHE KACHE_HASH_ARCH PROPERTY STRINGS native x86-64-v3 x86-64-v4 dispatch none)
 
 # Development options, for the compiled targets: `DEBUG_INFO`; and the sanitizers of addresses, undefined behavior and
 # threads, `ASAN`, `UBSAN` (with Clang) and `TSAN`, of which TSAN goes alone.
@@ -96,19 +97,26 @@ else()
 endif()
 
 # The ISA flags of `KACHE_HASH_ARCH`. Under Rosetta, which can't run the native CPU's code, `native` targets Haswell's
-# AVX2.
+# AVX2. x86-64-v4's generic tuning leaves GCC free to vectorize loops with 512-bit vectors; its builds prefer 256-bit
+# ones, as GCC's tunings for Intel's AVX-512 CPUs do, which makes positive queries 13–16% faster on Cascade Lake.
+set(ARCH_FLAGS_V4 -march=x86-64-v4 -mprefer-vector-width=256)
 if(KACHE_HASH_ARCH STREQUAL "native")
     if(APPLE AND CMAKE_OSX_ARCHITECTURES STREQUAL "x86_64" AND CMAKE_HOST_SYSTEM_PROCESSOR STREQUAL "arm64")
         set(ARCH_FLAGS -march=haswell)
     else()
         set(ARCH_FLAGS -march=native)
     endif()
-elseif(KACHE_HASH_ARCH MATCHES "^x86-64-v[34]$")
-    set(ARCH_FLAGS -march=${KACHE_HASH_ARCH})
+elseif(KACHE_HASH_ARCH STREQUAL "x86-64-v3")
+    set(ARCH_FLAGS -march=x86-64-v3)
+elseif(KACHE_HASH_ARCH STREQUAL "x86-64-v4")
+    set(ARCH_FLAGS ${ARCH_FLAGS_V4})
+elseif(KACHE_HASH_ARCH STREQUAL "dispatch")
+    set(ARCH_FLAGS -march=x86-64-v3)
+    set(ARCH_FLAGS_AVX512 ${ARCH_FLAGS_V4})
 elseif(KACHE_HASH_ARCH STREQUAL "none")
     set(ARCH_FLAGS "")
 else()
-    message(FATAL_ERROR "KACHE_HASH_ARCH is ${KACHE_HASH_ARCH}, not one of native, x86-64-v3, x86-64-v4 and none.")
+    message(FATAL_ERROR "KACHE_HASH_ARCH is ${KACHE_HASH_ARCH}, not one of native, x86-64-v3, x86-64-v4, dispatch, and none.")
 endif()
 
 if(NOT KACHE_HASH_X86 AND NOT KACHE_HASH_ARCH STREQUAL "none")
@@ -165,8 +173,8 @@ if(UBSAN AND NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang")
     message(FATAL_ERROR "UBSAN takes Clang: configure with -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++.")
 endif()
 
-# Compile- and link-flags of the compiled targets.
-set(COMPILE_FLAGS ${WARNING_FLAGS} -funroll-loops ${ARCH_FLAGS} ${JCC_PAD_FLAGS})
+# Compile- and link-flags of the compiled targets, and of a dispatching library's units of the tables' AVX-512 build.
+set(COMPILE_FLAGS ${WARNING_FLAGS} -funroll-loops ${JCC_PAD_FLAGS})
 set(LINK_FLAGS "")
 
 if(DEBUG_INFO)
@@ -187,6 +195,9 @@ if(TSAN)
     list(APPEND COMPILE_FLAGS ${TSAN_FLAGS} ${DEBUG_FLAGS})
     list(APPEND LINK_FLAGS ${TSAN_FLAGS})
 endif()
+
+set(COMPILE_FLAGS_AVX512 ${COMPILE_FLAGS} ${ARCH_FLAGS_AVX512})
+list(APPEND COMPILE_FLAGS ${ARCH_FLAGS})
 
 
 if(KACHE_HASH_TOP_LEVEL)
@@ -214,9 +225,12 @@ target_link_libraries(kache_hash INTERFACE Threads::Threads)
 # Adds the compiled library `target` of the sources `ARGN`, with its alias `kache_hash::<target>`: static, or shared
 # with `BUILD_SHARED_LIBS`, exporting the symbols of its interface only, and position-independent either way. Its
 # sources take kache-hash's flags, and Release's in a build without a type, as a parent project's may be; its interface
-# takes neither, nor C++20.
+# takes neither, nor C++20. The sources after `DISPATCHED` hold the tables' code: with `KACHE_HASH_ARCH` dispatch, they
+# compile for x86-64-v3 and again for x86-64-v4, into the object library `<target>_avx512`, and the others, defining
+# `KACHE_HASH_DISPATCH`, pick one of the two builds at runtime.
 function(kache_hash_add_library target)
-    add_library(${target} ${ARGN})
+    cmake_parse_arguments(PARSE_ARGV 1 lib "" "" "DISPATCHED")
+    add_library(${target} ${lib_UNPARSED_ARGUMENTS} ${lib_DISPATCHED})
     add_library(kache_hash::${target} ALIAS ${target})
     target_include_directories(${target} PUBLIC $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>
                                                 $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
@@ -227,6 +241,17 @@ function(kache_hash_add_library target)
     set_target_properties(${target} PROPERTIES CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON
                                                POSITION_INDEPENDENT_CODE ON VERSION ${PROJECT_VERSION}
                                                SOVERSION ${PROJECT_VERSION_MAJOR}.${PROJECT_VERSION_MINOR})
+
+    if(KACHE_HASH_ARCH STREQUAL "dispatch" AND lib_DISPATCHED)
+        add_library(${target}_avx512 OBJECT ${lib_DISPATCHED})
+        target_compile_options(${target}_avx512 PRIVATE ${COMPILE_FLAGS_AVX512} $<$<STREQUAL:$<CONFIG>,>:-O3>)
+        target_compile_definitions(${target}_avx512 PRIVATE $<$<STREQUAL:$<CONFIG>,>:NDEBUG>)
+        target_link_libraries(${target}_avx512 PRIVATE kache_hash)
+        set_target_properties(${target}_avx512 PROPERTIES CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON
+                                                          POSITION_INDEPENDENT_CODE ON)
+        target_sources(${target} PRIVATE $<TARGET_OBJECTS:${target}_avx512>)
+        target_compile_definitions(${target} PRIVATE KACHE_HASH_DISPATCH)
+    endif()
 endfunction()
 
 # The k-mer counting library, in `counter/`.
@@ -261,7 +286,7 @@ if(KACHE_HASH_INSTALL)
     include(CMakePackageConfigHelpers)
     set(KACHE_HASH_CMAKE_DIR ${CMAKE_INSTALL_LIBDIR}/cmake/kache_hash)
 
-    set(KACHE_HASH_HEADER_EXCLUDES "")
+    set(KACHE_HASH_HEADER_EXCLUDES PATTERN dispatch.hpp EXCLUDE)   # The libraries' own.
     if(NOT TARGET kache_capi)
         list(APPEND KACHE_HASH_HEADER_EXCLUDES PATTERN kache_capi.h EXCLUDE)
     endif()

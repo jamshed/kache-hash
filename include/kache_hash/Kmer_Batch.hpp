@@ -4,6 +4,7 @@
 
 
 
+#include "config.hpp"
 #include "DNA.hpp"
 
 #include <cstdint>
@@ -16,6 +17,7 @@
 
 namespace kache_hash
 {
+KACHE_HASH_ABI_BEGIN
 
 
 // Returns Thomas Wang's 64-bit integer hash of `x`: shifts, adds, and xors
@@ -250,6 +252,7 @@ inline std::size_t Kmer_Batch<k, l>::next(Chunk_& out)
 }
 
 
+KACHE_HASH_ABI_END
 }
 
 

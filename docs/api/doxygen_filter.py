@@ -58,6 +58,13 @@ def main(path):
         stripped = line.lstrip()
         in_code = any(stack)
 
+        # The per-ISA inline namespace's markers, which Doxygen's preprocessor blanks, open no scope of their own here.
+        if stripped in ('KACHE_HASH_ABI_BEGIN', 'KACHE_HASH_ABI_END'):
+            out.append(line)
+            trail_col = None
+            i += 1
+            continue
+
         if in_macro or stripped.startswith('#'):
             in_macro = line.endswith('\\')
             code, col = code_and_comment(line)

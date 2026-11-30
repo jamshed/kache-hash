@@ -120,6 +120,12 @@ typedef int (*kache_keys_fn)(void* ctx, const uint64_t* keys, const void* values
 // "0.8.0"; `KACHE_HASH_VERSION_STRING` is that of the header it compiled with.
 KACHE_CAPI_EXPORT const char* kache_version(void) KACHE_NOEXCEPT;
 
+// Returns the ISA that the library's tables run on this CPU: "avx512" or
+// "avx2". A build for one ISA returns it, and a dispatching build, which
+// holds both, picks AVX-512 on CPUs with it, unless the environment variable
+// `KACHE_HASH_ISA` is `avx2`.
+KACHE_CAPI_EXPORT const char* kache_isa(void) KACHE_NOEXCEPT;
+
 // Returns whether tables of `k`-mers with values of `value_bytes` bytes are
 // supported: of 31-mers only, for now, with each width.
 KACHE_CAPI_EXPORT int kache_supports(uint32_t k, uint32_t value_bytes) KACHE_NOEXCEPT;

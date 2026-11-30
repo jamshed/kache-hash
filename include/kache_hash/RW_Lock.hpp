@@ -14,6 +14,7 @@
 
 namespace kache_hash
 {
+KACHE_HASH_ABI_BEGIN
 
 
 // A readers-writer lock allowing concurrent read-only accesses and exclusive
@@ -118,6 +119,7 @@ inline void RW_Lock<N>::unlock_shared(const std::size_t w_id)
 }
 
 
+KACHE_HASH_ABI_END
 }
 
 

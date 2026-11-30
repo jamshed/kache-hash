@@ -4,6 +4,7 @@
 
 
 
+#include "config.hpp"
 #include "DNA.hpp"
 
 #include <cstdint>
@@ -18,6 +19,7 @@
 
 namespace kache_hash
 {
+KACHE_HASH_ABI_BEGIN
 
 
 class DNA_Utility
@@ -225,6 +227,7 @@ inline std::size_t DNA_Utility::acgt_prefix(const char* const s, const std::size
 
 
 
+KACHE_HASH_ABI_END
 }
 
 

@@ -23,6 +23,7 @@
 
 namespace kache_hash
 {
+KACHE_HASH_ABI_BEGIN
 
 
 constexpr std::size_t huge_page_sz = std::size_t(1) << 21;  // Size of the transparent huge pages targeted, 2 MB.
@@ -219,6 +220,7 @@ public:
 };
 
 
+KACHE_HASH_ABI_END
 }
 
 

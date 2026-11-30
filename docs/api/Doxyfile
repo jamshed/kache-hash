@@ -44,6 +44,8 @@ PREDEFINED             = __AVX2__ \
                          KACHE_CAPI_EXPORT= \
                          KACHE_COUNTER_EXPORT= \
                          KACHE_NOEXCEPT= \
+                         KACHE_HASH_ABI_BEGIN= \
+                         KACHE_HASH_ABI_END= \
                          "__attribute__(x)="
 
 GENERATE_HTML          = YES

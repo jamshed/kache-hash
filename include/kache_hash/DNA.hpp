@@ -3,12 +3,14 @@
 #define KACHE_HASH_DNA_HPP
 
 
+#include "config.hpp"
 
 #include <cstdint>
 
 
 namespace kache_hash
 {
+KACHE_HASH_ABI_BEGIN
 
 
 namespace DNA
@@ -45,6 +47,7 @@ namespace DNA
 }
 
 
+KACHE_HASH_ABI_END
 }
 
 

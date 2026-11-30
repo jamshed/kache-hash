@@ -3,9 +3,11 @@
 //! of 8, 16, 32, or 64 bits. The crate `kache-hash` wraps them in a safe interface.
 //!
 //! The build compiles the library with the `cc` crate, for an x86-64 CPU with AVX2 at least: for the ISA that
-//! `KACHE_HASH_ARCH` names, if set, `native`, `x86-64-v3`, `x86-64-v4`, or `none` for the compiler's own flags;
-//! otherwise for the native CPU if rustc targets it (`-C target-cpu=native`), for x86-64-v4 if rustc's target features
-//! include AVX-512's, and for x86-64-v3 otherwise.
+//! `KACHE_HASH_ARCH` names, if set, `native`, `x86-64-v3`, `x86-64-v4`, `dispatch`, or `none` for the compiler's own
+//! flags; otherwise for the native CPU if rustc targets it (`-C target-cpu=native`), for x86-64-v4 if rustc's target
+//! features include AVX-512's, and for both x86-64-v3 and x86-64-v4 otherwise, as `dispatch` does. A dispatching
+//! library holds the tables' builds for both, and picks one at runtime: AVX-512's on CPUs with it, unless the
+//! environment variable `KACHE_HASH_ISA` is `avx2`; `kache_isa` returns which.
 
 #![no_std]
 #![allow(non_camel_case_types)]
@@ -109,6 +111,7 @@ pub type kache_keys_fn =
 
 extern "C" {
     pub fn kache_version() -> *const c_char;
+    pub fn kache_isa() -> *const c_char;
     pub fn kache_supports(k: u32, value_bytes: u32) -> c_int;
     pub fn kache_default_options(k: u32, value_bytes: u32) -> kache_options;
     pub fn kache_new(options: *const kache_options, out: *mut *mut kache_table) -> c_int;

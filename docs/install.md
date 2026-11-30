@@ -20,7 +20,7 @@ A top-level build is a Release build unless `CMAKE_BUILD_TYPE` says otherwise, a
 
 | Option | Default | Effect |
 |---|---|---|
-| `KACHE_HASH_ARCH` | `native` | The ISA of the compiled libraries: `native`, the building CPU's; `x86-64-v3` (AVX2) or `x86-64-v4` (AVX-512), for binaries that run on other CPUs, with `x86-64-v3` the default under conda-build and cibuildwheel; or `none`, for the toolchain's flags alone. |
+| `KACHE_HASH_ARCH` | `native` | The ISA of the compiled libraries: `native`, the building CPU's; `x86-64-v3` (AVX2) or `x86-64-v4` (AVX-512), for binaries that run on other CPUs; `dispatch`, the default under conda-build and cibuildwheel, for both, as below; or `none`, for the toolchain's flags alone. |
 | `BUILD_SHARED_LIBS` | `OFF` | Builds the libraries shared, exporting the symbols of their interfaces only, rather than static. |
 | `KACHE_HASH_BUILD_CAPI` | `ON` | Builds the C interface's library, `kache_capi`. |
 | `KACHE_HASH_BUILD_COUNTER` | `ON` | Builds the counter's library, `kache_counter`. |
@@ -30,6 +30,9 @@ A top-level build is a Release build unless `CMAKE_BUILD_TYPE` says otherwise, a
 | `KACHE_HASH_BUILD_BENCHMARKS` | `OFF` | Builds the benchmarks and the tools, fetching the baselines; see [Benchmarks](benchmarks.md). |
 | `KACHE_HASH_TEST_THREADS` | all CPUs | The threads of the concurrent tests. |
 | `DEBUG_INFO`, `ASAN`, `UBSAN`, `TSAN` | `OFF` | Development builds: debug information, and the sanitizers of addresses, undefined behavior (with Clang), and threads, which goes alone. |
+
+A dispatching build compiles the libraries' tables twice, for x86-64-v3 and for x86-64-v4, and the rest of their code, the tests, and the examples for x86-64-v3.
+Its libraries run the tables' AVX-512 build on CPUs with AVX-512, unless the environment variable `KACHE_HASH_ISA` is `avx2`, and their AVX2 build otherwise; `kache_isa()` and `Kmer_Set_Counter::isa()` return which, `"avx512"` or `"avx2"`.
 
 Branches of the compiled code are kept from crossing or ending on 32-byte boundaries, for the JCC erratum of Skylake-derived cores, such as Cascade Lake: that gains 1–4% in builds there, and up to 9% in negative queries.
 
@@ -72,7 +75,7 @@ c++ -std=c++20 -mavx2 -O3 app.cpp $(pkg-config --cflags --libs kache_hash)
 conda install -c conda-forge -c bioconda kache-hash
 ```
 
-Bioconda's package has the headers, the static and shared libraries for x86-64-v3, the CMake package, and the pkg-config files.
+Bioconda's package has the headers, the static and shared libraries, whose tables use AVX-512 on CPUs with it and AVX2 on others, the CMake package, and the pkg-config files.
 
 ## Cargo
 

@@ -19,6 +19,7 @@ const auto c = counter.count_of(kmer);  // One k-mer's count: the 31 characters 
 The counter takes 31-mers, for now.
 Its table rounds its bucket count up to a power of 2, at load factor 0.9 by default.
 Its operations run one at a time, but `histogram`s and `count_of`s run alongside one another.
+`Kmer_Set_Counter::isa()` returns the ISA that its table runs, `"avx512"` or `"avx2"`, which a dispatching build picks by the CPU, as [Installation](install.md) describes.
 
 ## Reading FASTA and FASTQ in parallel
 

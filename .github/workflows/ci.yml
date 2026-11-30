@@ -1,7 +1,8 @@
 # Continuous integration: the quick tests with each supported compiler, on Linux, in Release and Debug, for the x86-64-v3
-# level and for the runner's CPU; on an Intel Mac; under ASan and UBSan; and for AVX-512, under Intel's SDE. Then the
-# consumers of installs and sources, and the Rust crates. ThreadSanitizer joins once the buckets' locks and the table's
-# other publications use release and acquire atomics throughout, which it needs to follow them.
+# level, for the runner's CPU, and dispatching between the x86-64-v3 and x86-64-v4 builds of the tables; on an Intel Mac;
+# under ASan and UBSan; and for AVX-512, and the dispatching build's choices on CPUs with and without it, under Intel's
+# SDE. Then the consumers of installs and sources, and the Rust crates. ThreadSanitizer joins once the buckets' locks and
+# the table's other publications use release and acquire atomics throughout, which it needs to follow them.
 
 name: CI
 
@@ -34,11 +35,13 @@ jobs:
           - { os: ubuntu-24.04, package: g++-13, cc: gcc-13, cxx: g++-13, build: Release, arch: x86-64-v3 }
           - { os: ubuntu-24.04, package: g++-14, cc: gcc-14, cxx: g++-14, build: Release, arch: x86-64-v3 }
           - { os: ubuntu-24.04, package: g++-14, cc: gcc-14, cxx: g++-14, build: Release, arch: native }
+          - { os: ubuntu-24.04, package: g++-14, cc: gcc-14, cxx: g++-14, build: Release, arch: dispatch }
           - { os: ubuntu-24.04, package: g++-14, cc: gcc-14, cxx: g++-14, build: Debug, arch: x86-64-v3 }
           - { os: ubuntu-22.04, package: clang-12, cc: clang-12, cxx: clang++-12, build: Release, arch: x86-64-v3 }
           - { os: ubuntu-22.04, package: clang-15, cc: clang-15, cxx: clang++-15, build: Release, arch: x86-64-v3 }
           - { os: ubuntu-24.04, package: clang-18, cc: clang-18, cxx: clang++-18, build: Release, arch: x86-64-v3 }
           - { os: ubuntu-24.04, package: clang-18, cc: clang-18, cxx: clang++-18, build: Release, arch: native }
+          - { os: ubuntu-24.04, package: clang-18, cc: clang-18, cxx: clang++-18, build: Release, arch: dispatch }
           - { os: ubuntu-24.04, package: clang-18, cc: clang-18, cxx: clang++-18, build: Debug, arch: x86-64-v3 }
     steps:
       - uses: actions/checkout@v5
@@ -58,14 +61,20 @@ jobs:
         run: ctest --test-dir build -L quick -j 4
 
   macos:
-    name: macOS (Intel), Apple Clang, Release, native
+    name: macOS (Intel), Apple Clang, Release, ${{ matrix.arch }}
     runs-on: macos-15-intel
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [native, dispatch]
     steps:
       - uses: actions/checkout@v5
       - name: Show the CPU
-        run: sysctl -n machdep.cpu.brand_string
+        run: |
+          sysctl -n machdep.cpu.brand_string
+          [ "$(sysctl -n hw.optional.avx512f 2>/dev/null)" = 1 ] && echo "AVX-512: yes" || echo "AVX-512: no"
       - name: Configure
-        run: cmake -S . -B build -DKACHE_HASH_TEST_THREADS=4
+        run: cmake -S . -B build -DKACHE_HASH_ARCH=${{ matrix.arch }} -DKACHE_HASH_TEST_THREADS=4
       - name: Build
         run: cmake --build build -j 4
       - name: Test
@@ -91,10 +100,14 @@ jobs:
       - name: Test
         run: ctest --test-dir build -L quick -j 4
 
-  avx512:
-    name: Linux, g++-14, Release, x86-64-v4 under Intel SDE
+  sde:
+    name: Linux, g++-14, Release, ${{ matrix.arch }} under Intel SDE
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x86-64-v4, dispatch]
     steps:
       - uses: actions/checkout@v5
       - name: Install the compiler and zlib
@@ -110,7 +123,7 @@ jobs:
           echo "SDE=${RUNNER_TEMP}/${kit}/sde64" >> "${GITHUB_ENV}"
       - name: Configure
         run: >
-          cmake -S . -B build -DCMAKE_C_COMPILER=gcc-14 -DCMAKE_CXX_COMPILER=g++-14 -DKACHE_HASH_ARCH=x86-64-v4
+          cmake -S . -B build -DCMAKE_C_COMPILER=gcc-14 -DCMAKE_CXX_COMPILER=g++-14 -DKACHE_HASH_ARCH=${{ matrix.arch }}
           -DKACHE_HASH_TEST_THREADS=2 "-DCMAKE_CROSSCOMPILING_EMULATOR=${SDE};-clx;--"
       - name: Build
         run: cmake --build build -j 4
@@ -118,9 +131,23 @@ jobs:
       # counter's: its pipe checks hang under SDE, which never completes the opens of a FIFO between two threads, and its
       # reads in 1-byte chunks rescan the input with glibc's AVX-512 memchr, which SDE emulates, for hours.
       - name: Test under SDE, as Cascade Lake
+        if: matrix.arch == 'x86-64-v4'
         run: >
           ctest --test-dir build -L quick -j 4 --timeout 600
           -R '^describers$|^(oriented|oriented-lanes|capi)\.|^check\.(ecoli|edge-cases)\.mt-[a-z0-9]+\.T\.'
+      # The dispatching C interface library's choices: its AVX2 tables, without a single AVX-512 instruction, on Haswell,
+      # and its AVX-512 tables on Cascade Lake, but for its tests that ask for the AVX2 ones. Each configure only sets
+      # the tests' emulator.
+      - name: Test the C interface under SDE, as Haswell
+        if: matrix.arch == 'dispatch'
+        run: |
+          cmake build "-DCMAKE_CROSSCOMPILING_EMULATOR=${SDE};-hsw;--"
+          KACHE_HASH_EXPECT_ISA=avx2 ctest --test-dir build -L quick -j 4 --timeout 600 -R '^capi\.'
+      - name: Test the C interface under SDE, as Cascade Lake
+        if: matrix.arch == 'dispatch'
+        run: |
+          cmake build "-DCMAKE_CROSSCOMPILING_EMULATOR=${SDE};-clx;--"
+          KACHE_HASH_EXPECT_ISA=avx512 ctest --test-dir build -L quick -j 4 --timeout 600 -R '^capi\.'
 
   consumer:
     name: Linux, g++-14, consumers of installs and sources
@@ -146,6 +173,11 @@ jobs:
         run: rustup toolchain install stable --profile minimal --component clippy && rustup default stable
       - name: Test
         run: cargo test --workspace --locked
+      - name: Test, with the AVX2 tables
+        run: cargo test --workspace --locked
+        env:
+          KACHE_HASH_ISA: avx2
+          KACHE_HASH_EXPECT_ISA: avx2
       - name: Test, for the runner's CPU
         run: cargo test --workspace --locked
         env:

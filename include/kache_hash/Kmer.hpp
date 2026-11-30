@@ -4,6 +4,7 @@
 
 
 
+#include "config.hpp"
 #include "DNA.hpp"
 #include "DNA_Utility.hpp"
 #include "Kmer_Utility.hpp"
@@ -27,6 +28,7 @@
 
 namespace kache_hash
 {
+KACHE_HASH_ABI_BEGIN
 
 
 // Defining this macro states our intent that only odd k-values will be used for de Bruijn graph vertices.
@@ -701,6 +703,7 @@ inline uint64_t Kmer<k>::as_int() const
 }
 
 
+KACHE_HASH_ABI_END
 }
 
 

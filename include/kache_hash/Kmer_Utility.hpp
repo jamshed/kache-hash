@@ -4,6 +4,7 @@
 
 
 
+#include "config.hpp"
 #include "DNA_Utility.hpp"
 
 #include <cstdint>
@@ -11,6 +12,7 @@
 
 namespace kache_hash
 {
+KACHE_HASH_ABI_BEGIN
 
 
 class Kmer_Utility
@@ -181,6 +183,7 @@ inline uint64_t Kmer_Utility::reverse_complement(const uint64_t kmer)
 }
 
 
+KACHE_HASH_ABI_END
 }
 
 

@@ -47,3 +47,4 @@ The paper's benchmarks link jemalloc 5.3.0 into every table, for the baselines' 
 ## The ISA
 
 The compiled libraries target the building CPU by default, and the header-only table the consumer's flags.
+A dispatching build's libraries, such as Bioconda's, and the Rust crate's by default, run the tables' AVX-512 build on CPUs with AVX-512, and their AVX2 build if the environment variable `KACHE_HASH_ISA` is `avx2`; `kache_isa()`, `Kmer_Set_Counter::isa()`, and the crate's `isa()` return which.

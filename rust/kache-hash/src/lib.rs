@@ -31,8 +31,9 @@
 //! # Ok::<(), kache_hash::Error>(())
 //! ```
 //!
-//! The C interface's library is compiled for an x86-64 CPU with AVX2 at least; the crate `kache-hash-sys` documents
-//! how to target others, such as the native CPU's.
+//! The C interface's library is compiled for an x86-64 CPU with AVX2 at least, and by default holds the tables' builds
+//! for AVX2 and for AVX-512, of which it runs AVX-512's on CPUs with it; [`isa`] returns which. The crate
+//! `kache-hash-sys` documents how to target a single ISA, such as the native CPU's.
 
 #![deny(unsafe_op_in_unsafe_fn)]
 
@@ -173,6 +174,14 @@ map_values!(u8, u16, u32, u64);
 pub fn version() -> &'static str {
     // SAFETY: `kache_version` returns a static, NUL-terminated ASCII string.
     unsafe { CStr::from_ptr(sys::kache_version()) }.to_str().expect("an ASCII version")
+}
+
+/// Returns the ISA that the tables run on this CPU: `"avx512"` or `"avx2"`. A library built for one ISA returns it, and a
+/// dispatching one, the default, picks AVX-512 on CPUs with it, unless the environment variable `KACHE_HASH_ISA` is
+/// `avx2`.
+pub fn isa() -> &'static str {
+    // SAFETY: `kache_isa` returns a static, NUL-terminated ASCII string.
+    unsafe { CStr::from_ptr(sys::kache_isa()) }.to_str().expect("an ASCII ISA")
 }
 
 /// Returns whether tables of `k`-mers with values of type `V` are supported: of 31-mers only, for now.

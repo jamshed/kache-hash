@@ -36,6 +36,7 @@ Oriented inserts choose the operand by whether a *k*-mer occurs as is or as its 
 Queries count, sum, or look up the *k*-mers of batches of sequences, reduce the whole table, or iterate over its keys in shares.
 A table's options size it as the C++ constructor does: for `expected_keys` at `load_factor`, exactly, or rounded up to a power of 2 if `pow2_capacity` is 1.
 `kache_version()` gives the version of the library, and `KACHE_HASH_VERSION_STRING` that of the header it compiled with.
+`kache_isa()` gives the ISA that the library's tables run, `"avx512"` or `"avx2"`, which a dispatching build picks by the CPU.
 
 The functions that can fail return a status code, `KACHE_OK` on success, which `kache_strerror` describes.
 Inserts run concurrently, each user on its own thread, as do updates.

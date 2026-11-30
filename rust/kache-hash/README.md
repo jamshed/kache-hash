@@ -27,7 +27,7 @@ cargo run --release --example strand_membership -- reference.fa reads.fq
 ## Building
 
 The crate [`kache-hash-sys`](https://crates.io/crates/kache-hash-sys) compiles *k*ache-hash's C interface library with the `cc` crate: it takes a C++20 compiler, GCC 11 or Clang 12, or later, and an x86-64 CPU with AVX2.
-A default build runs on any such CPU; `RUSTFLAGS="-C target-cpu=native"` builds the fastest tables for the CPU that builds them, and `KACHE_HASH_ARCH` picks an ISA, as `kache-hash-sys` documents.
+A default build runs on any such CPU, with the tables' AVX-512 build on CPUs with AVX-512; `RUSTFLAGS="-C target-cpu=native"` builds the fastest tables for the CPU that builds them, and `KACHE_HASH_ARCH` picks an ISA, as `kache-hash-sys` documents.
 
 ## Citation
 

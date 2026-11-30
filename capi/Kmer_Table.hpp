@@ -19,6 +19,7 @@
 
 namespace kache_hash
 {
+KACHE_HASH_ABI_BEGIN
 
 namespace capi
 {
@@ -281,6 +282,7 @@ public:
 
 }
 
+KACHE_HASH_ABI_END
 }
 
 

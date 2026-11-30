@@ -70,7 +70,7 @@ target_link_libraries(app PRIVATE kache_hash::kache_hash)
 
 `kache_hash::kache_hash` carries the include path and C++20, while the optimization and ISA flags stay the project's own; or pkg-config gives the flags of `kache_hash`, the headers, and of `kache_capi`.
 The libraries are static, or shared with `-DBUILD_SHARED_LIBS=ON`.
-They compile for the building CPU, or for any CPU of the x86-64 level that `KACHE_HASH_ARCH` sets, for binaries that run elsewhere: `x86-64-v3` (AVX2), the default under conda-build, or `x86-64-v4` (AVX-512); `none` leaves the ISA to the toolchain's flags.
+They compile for the building CPU, or for any CPU of the x86-64 level that `KACHE_HASH_ARCH` sets, for binaries that run elsewhere: `x86-64-v3` (AVX2) or `x86-64-v4` (AVX-512); `dispatch`, the default under conda-build, compiles their tables for both, and runs AVX-512's on CPUs with it; `none` leaves the ISA to the toolchain's flags.
 [The installation guide](docs/install.md) lists the build's options.
 
 ### Conda
@@ -79,7 +79,7 @@ They compile for the building CPU, or for any CPU of the x86-64 level that `KACH
 conda install -c conda-forge -c bioconda kache-hash
 ```
 
-Bioconda's package has the headers, the static and shared libraries for x86-64-v3, the CMake package, and the pkg-config files.
+Bioconda's package has the headers, the static and shared libraries, whose tables use AVX-512 on CPUs with it and AVX2 on others, the CMake package, and the pkg-config files.
 
 ### Cargo
 
@@ -87,7 +87,7 @@ Bioconda's package has the headers, the static and shared libraries for x86-64-v
 cargo add kache-hash
 ```
 
-The crate `kache-hash` builds the C interface's library through the crate `kache-hash-sys`, with the `cc` crate rather than CMake: for x86-64-v3 by default, or for the building CPU with `RUSTFLAGS="-C target-cpu=native"`.
+The crate `kache-hash` builds the C interface's library through the crate `kache-hash-sys`, with the `cc` crate rather than CMake: by default with tables for both AVX2 and AVX-512, of which it runs AVX-512's on CPUs with it, or for the building CPU with `RUSTFLAGS="-C target-cpu=native"`.
 [The Rust guide](docs/rust.md) describes the details.
 
 ### The headers alone
@@ -136,7 +136,7 @@ const std::optional<uint32_t> c = counts.find(kmer);    // Look up one k-mer: th
 
 ## Supported platforms
 
-- x86-64 CPUs with AVX2, i.e. Intel's from Haswell and AMD's from Excavator and Zen. A build for AVX-512, i.e. for `x86-64-v4`, or `native` on a CPU with it, uses it too, and runs only on CPUs with it.
+- x86-64 CPUs with AVX2, i.e. Intel's from Haswell and AMD's from Excavator and Zen. A build for AVX-512, i.e. for `x86-64-v4`, or `native` on a CPU with it, uses it too, and runs only on CPUs with it; a dispatching build uses it on the CPUs with it, and runs on the others too.
 - Linux, with GCC 11 or later or Clang 12 or later; and macOS on Intel, with Apple Clang.
 - Apple silicon, under Rosetta 2, which runs AVX2 code from macOS 15. aarch64 itself, with NEON, is planned for v0.9.0.
 

@@ -29,9 +29,14 @@ namespace kache_hash
 // and `count_of`s.
 class KACHE_COUNTER_EXPORT Kmer_Set_Counter
 {
+public:
+
+    // The counter's operations on its table, which the library defines, for
+    // each ISA it builds the table for.
+    struct Impl;
+
 private:
 
-    struct Impl;
     std::unique_ptr<Impl> impl;
 
 public:
@@ -48,6 +53,12 @@ public:
     // Returns whether k-mers of length `k` are supported: only 31-mers are, for
     // now.
     static bool supports(uint16_t k);
+
+    // Returns the ISA that the counter's tables run on this CPU: "avx512" or
+    // "avx2". A build for one ISA returns it, and a dispatching build, which
+    // holds both, picks AVX-512 on CPUs with it, unless the environment
+    // variable `KACHE_HASH_ISA` is `avx2`.
+    static const char* isa();
 
     // Constructs a counter of `k`-mers with room for `n` k-mers at load factor
     // `lf`, beyond which it grows, with its table's bucket count rounded up to

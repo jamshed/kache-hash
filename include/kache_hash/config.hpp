@@ -24,4 +24,21 @@
 
 
 
+// The inline namespace of the headers' code, which tells apart the builds for
+// different ISAs: `avx512` with AVX-512, where the tables take other code
+// paths, and `avx2` otherwise. Units built for each define distinct tables, so
+// that a program can link both, as the compiled libraries' dispatching builds
+// do, and a table can't pass between them.
+#if defined(__AVX512F__)
+#define KACHE_HASH_ABI avx512
+#define KACHE_HASH_ABI_NAME "avx512"
+#else
+#define KACHE_HASH_ABI avx2
+#define KACHE_HASH_ABI_NAME "avx2"
+#endif
+#define KACHE_HASH_ABI_BEGIN inline namespace KACHE_HASH_ABI {
+#define KACHE_HASH_ABI_END }
+
+
+
 #endif
