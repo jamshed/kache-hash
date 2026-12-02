@@ -7,11 +7,11 @@ members = ["kache-hash-sys", "kache-hash"]
 resolver = "3"
 
 [workspace.package]
-version = "0.7.1"
+version = "0.8.0"
 edition = "2021"
 rust-version = "1.85"
 license = "BSD-3-Clause"
 repository = "https://github.com/jamshed/kache-hash"
 
 [workspace.dependencies]
-kache-hash-sys = { version = "0.7.1", path = "kache-hash-sys" }
+kache-hash-sys = { version = "0.8.0", path = "kache-hash-sys" }
