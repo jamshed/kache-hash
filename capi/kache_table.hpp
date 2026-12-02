@@ -4,7 +4,8 @@
 
 
 
-#include "kache_capi.h"
+#include "kache_hash/config.hpp"
+#include "kache_hash/kache_capi.h"
 
 #include <atomic>
 #include <cstddef>
@@ -15,7 +16,7 @@
 // A table of the C interface: the operations of a set, or of a map to one
 // type of values, behind the C functions of the same names, which validate
 // their arguments. Each type's implementation, `kache_hash::capi::Kmer_Table`,
-// compiles in a unit of its own.
+// compiles in a unit of its own, for each ISA of the build.
 struct kache_table
 {
     const uint32_t value_bytes; // Width of the values; 0 in a set.
@@ -58,6 +59,7 @@ struct kache_table
 
 namespace kache_hash
 {
+KACHE_HASH_ABI_BEGIN
 
 namespace capi
 {
@@ -76,6 +78,7 @@ bool size_fits(const kache_options& o);
 
 }
 
+KACHE_HASH_ABI_END
 }
 
 

@@ -1,0 +1,29 @@
+kache-hash
+Copyright (c) 2024-2026, Jamshed Khan
+
+Licensed under the BSD 3-Clause License; see LICENSE.
+
+
+Third-party components
+
+Included in this repository:
+
+- xxHash 0.8.2 (https://github.com/Cyan4973/xxHash), BSD 2-Clause License, in
+  include/kache_hash/xxHash/ with its LICENSE; installed with the headers.
+- kseq, of klib (https://github.com/attractivechaos/klib), MIT License, in
+  support/kseq/kseq.h; for the tests and the benchmarks only.
+- IcebergHT (https://github.com/saltsystemslab/iceberghashtable), BSD 3-Clause
+  License, in benchmark/icebergHT/ with its LICENSE; for the benchmarks only.
+- FindJemalloc.cmake, of HPX (https://github.com/STEllAR-GROUP/hpx), Boost
+  Software License 1.0, in cmake/Modules/; for the benchmark builds only.
+
+Downloaded only for the benchmark builds (-DKACHE_HASH_BUILD_BENCHMARKS=ON):
+
+- Boost (https://www.boost.org), Boost Software License 1.0.
+- libcuckoo (https://github.com/efficient/libcuckoo), Apache License 2.0.
+- Jellyfish (https://github.com/gmarcais/Jellyfish), BSD 3-Clause License or
+  GNU General Public License v3.0.
+- jemalloc (https://github.com/jemalloc/jemalloc), BSD 2-Clause License.
+- CBL (https://github.com/imartayan/CBL), MIT License; with -DCBL=ON.
+- SSHash (https://github.com/jermp/sshash) and GGCAT
+  (https://github.com/algbio/ggcat), MIT License; with -DSSHASH=ON.

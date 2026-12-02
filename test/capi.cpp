@@ -9,7 +9,7 @@
 // characters, in ragged batches. Last, forward-strand membership over the whole index, as K2Rmini uses it.
 // Usage: capi <index> <negative> <threads>
 
-#include "kache_capi.h"
+#include "kache_hash/kache_capi.h"
 #include "Parser.hpp"
 
 #include <algorithm>
@@ -17,6 +17,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <string>
 #include <thread>
@@ -401,6 +402,14 @@ int main(const int argc, const char* const argv[])
     kache_table* t = nullptr;
     expect(kache_supports(31, 0) && kache_supports(31, 1) && kache_supports(31, 2) && kache_supports(31, 4) && kache_supports(31, 8), "supports");
     expect(!kache_supports(25, 0) && !kache_supports(31, 3) && !kache_supports(31, 16), "doesn't support");
+    expect(std::strcmp(kache_version(), KACHE_HASH_VERSION_STRING) == 0, "version");
+    // The ISA that the tables run on: one of the two, and the one that
+    // `KACHE_HASH_EXPECT_ISA` names, if set, as by a dispatching build's tests
+    // of its AVX2 tables, and under Intel's SDE.
+    const char* const isa_exp = std::getenv("KACHE_HASH_EXPECT_ISA");
+    const std::string isa = kache_isa();
+    expect((isa == "avx2" || isa == "avx512") && (isa_exp == nullptr || isa == isa_exp), "isa");
+    std::printf("capi: tables run on %s\n", isa.c_str());
     auto o = kache_default_options(31, 4);
     expect(o.k == 31 && o.value_bytes == 4 && o.expected_keys == (1 << 22) && o.load_factor == 0.8 && o.resize_workers == 16 && o.pow2_capacity == 0, "default options");
     expect(kache_new(&o, nullptr) == KACHE_EINVAL && kache_new(nullptr, &t) == KACHE_EINVAL && t == nullptr, "new rejects null arguments");

@@ -1,10 +1,27 @@
 
-#include "kache_capi.h"
+#include "kache_hash/kache_capi.h"
 #include "kache_table.hpp"
 
 #include <exception>
 #include <mutex>
 #include <new>
+
+#ifdef KACHE_HASH_DISPATCH
+#include "kache_hash/dispatch.hpp"
+
+// The tables' AVX-512 builds, which a dispatching build, whose units such as
+// this one target the baseline ISA, picks on CPUs with AVX-512.
+// NB: Here `avx512` is a namespace of its own, as `avx2` is this unit's inline
+// one; its members' names are the same either way.
+namespace kache_hash::avx512::capi
+{
+kache_table* new_set(const kache_options& o);
+kache_table* new_map_8(const kache_options& o);
+kache_table* new_map_16(const kache_options& o);
+kache_table* new_map_32(const kache_options& o);
+kache_table* new_map_64(const kache_options& o);
+}
+#endif
 
 
 namespace
@@ -65,6 +82,22 @@ bool registered(const kache_table* const t, const uint32_t user)
 extern "C"
 {
 
+const char* kache_version() noexcept
+{
+    return KACHE_HASH_VERSION_STRING;
+}
+
+
+const char* kache_isa() noexcept
+{
+#ifdef KACHE_HASH_DISPATCH
+    return kache_hash::dispatch::use_avx512() ? "avx512" : "avx2";
+#else
+    return KACHE_HASH_ABI_NAME;
+#endif
+}
+
+
 int kache_supports(const uint32_t k, const uint32_t value_bytes) noexcept
 {
     return k == 31 && (value_bytes == 0 || value_bytes == 1 || value_bytes == 2 || value_bytes == 4 || value_bytes == 8);
@@ -93,6 +126,23 @@ int kache_new(const kache_options* const options, kache_table** const out) noexc
 
     return guard([&]()
     {
+#ifdef KACHE_HASH_DISPATCH
+        if(kache_hash::dispatch::use_avx512())
+        {
+            using namespace kache_hash::avx512::capi;
+            switch(o.value_bytes)
+            {
+            case 0:     *out = new_set(o);      break;
+            case 1:     *out = new_map_8(o);    break;
+            case 2:     *out = new_map_16(o);   break;
+            case 4:     *out = new_map_32(o);   break;
+            default:    *out = new_map_64(o);   break;
+            }
+
+            return KACHE_OK;
+        }
+#endif
+
         using namespace kache_hash::capi;
         switch(o.value_bytes)
         {
