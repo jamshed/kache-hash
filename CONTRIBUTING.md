@@ -33,7 +33,7 @@ CI runs the quick tests with each supported compiler, the sanitizers, AVX-512 un
 2. The version bumps together in `include/kache_hash/version.hpp`, in `rust/Cargo.toml` (the crates' version, and their dependency on `kache-hash-sys`), and in `CITATION.cff` (`version` and `date-released`): the `version` test checks that they agree.
 3. `CHANGELOG.md`'s Unreleased section becomes the release's, with its date.
 4. `develop` merges into `main`, and the merge commit takes the tag `vX.Y.Z`, following [SemVer](https://semver.org/).
-5. A GitHub Release of the tag carries the changelog's section; Zenodo, where enabled, mints its DOI, which goes into `CITATION.cff` and the README.
+5. A GitHub Release of the tag carries the changelog's section, and Zenodo archives the release under a DOI of its own; `CITATION.cff` and the README give Zenodo's concept DOI, which stands for every release, so they need no update.
 6. The crates go to crates.io from the tagged tree, `kache-hash-sys` first, from `rust/`: `./vendor.sh`, `cargo publish -p kache-hash-sys --allow-dirty`, then `cargo publish -p kache-hash --allow-dirty`. `--allow-dirty` admits the vendored copies, which git ignores, so the tree must be clean otherwise.
 7. The documentation site deploys from `main`, by the Docs workflow.
 8. Bioconda's autobump proposes the release's recipe; its pull request's checks build and test the package.

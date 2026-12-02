@@ -5,6 +5,7 @@
 [![crates.io](https://img.shields.io/crates/v/kache-hash.svg)](https://crates.io/crates/kache-hash)
 [![License: BSD-3-Clause](https://img.shields.io/badge/license-BSD--3--Clause-blue.svg)](LICENSE)
 [![bioRxiv](https://img.shields.io/badge/bioRxiv-10.64898%2F2026.02.13.705625-b31b1b.svg)](https://doi.org/10.64898/2026.02.13.705625)
+[![Zenodo](https://img.shields.io/badge/Zenodo-10.5281%2Fzenodo.24757448-blue.svg)](https://doi.org/10.5281/zenodo.24757448)
 
 *k*-mers (substrings of length *k* from DNA sequences) are fundamental building blocks in computational genomics.
 *k*ache-hash is a dynamic, concurrent, and cache-efficient hash table for streaming *k*-mer operations, where sequences of consecutive *k*-mers are processed in order.
@@ -167,6 +168,8 @@ If you use *k*ache-hash, please cite the paper:
   doi     = {10.64898/2026.02.13.705625}
 }
 ```
+
+The software itself is archived on Zenodo: [doi:10.5281/zenodo.24757448](https://doi.org/10.5281/zenodo.24757448) stands for all its releases and resolves to the latest, and each release has a DOI of its own.
 
 ## License
 

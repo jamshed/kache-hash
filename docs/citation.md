@@ -14,6 +14,7 @@ If you use *k*ache-hash, please cite its paper:
 }
 ```
 
+The software itself is archived on Zenodo: [doi:10.5281/zenodo.24757448](https://doi.org/10.5281/zenodo.24757448) stands for all its releases and resolves to the latest, and each release has a DOI of its own.
 The repository's `CITATION.cff` gives the software's citation too, which GitHub shows as "Cite this repository".
 
 ## License
