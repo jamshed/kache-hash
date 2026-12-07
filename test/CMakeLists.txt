@@ -129,7 +129,8 @@ else()
 endif()
 
 
-# The consumers, of the static and the shared installs and of the sources, with this build's compilers.
+# The consumers, of the static and the shared installs, apart and side by side, and of the sources, with this build's
+# compilers.
 set(KACHE_HASH_CONSUMER_ARGS -DCMAKE_C_COMPILER=${CMAKE_C_COMPILER} -DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER})
 if(CMAKE_OSX_ARCHITECTURES)
     list(APPEND KACHE_HASH_CONSUMER_ARGS -DCMAKE_OSX_ARCHITECTURES=${CMAKE_OSX_ARCHITECTURES})

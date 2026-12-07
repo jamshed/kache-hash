@@ -22,6 +22,7 @@ A top-level build is a Release build unless `CMAKE_BUILD_TYPE` says otherwise, a
 |---|---|---|
 | `KACHE_HASH_ARCH` | `native` | The ISA of the compiled libraries: `native`, the building CPU's; `x86-64-v3` (AVX2) or `x86-64-v4` (AVX-512), for binaries that run on other CPUs; `dispatch`, the default under conda-build and cibuildwheel, for both, as below; or `none`, for the toolchain's flags alone. |
 | `BUILD_SHARED_LIBS` | `OFF` | Builds the libraries shared, exporting the symbols of their interfaces only, rather than static. |
+| `KACHE_HASH_SHARED_LIBS` | unset | Builds the libraries shared if `ON` and static if `OFF`, over `BUILD_SHARED_LIBS`; for an installed *k*ache-hash, picks their type, as below. |
 | `KACHE_HASH_BUILD_CAPI` | `ON` | Builds the C interface's library, `kache_capi`. |
 | `KACHE_HASH_BUILD_COUNTER` | `ON` | Builds the counter's library, `kache_counter`. |
 | `KACHE_HASH_INSTALL` | in top-level builds | Generates the install rules. |
@@ -50,6 +51,10 @@ target_link_libraries(tool PRIVATE kache_hash::kache_capi)  # The C interface.
 The libraries' interfaces are plain C and C++, without the table's headers, so a project linking them keeps its own flags.
 The package's version matches releases of the same minor version, as *k*ache-hash is at 0.x.
 
+A static and a shared build can install into one prefix, side by side, as in Bioconda's package.
+`find_package` then takes the shared libraries, as the linker would, or the static ones if `KACHE_HASH_SHARED_LIBS` is `OFF`.
+When set, `KACHE_HASH_SHARED_LIBS` takes its type only: a component installed without it is not found.
+
 `FetchContent` takes an installed *k*ache-hash before fetching its sources:
 
 ```cmake
@@ -68,6 +73,8 @@ A project that builds *k*ache-hash's sources this way gets neither its tests nor
 cc -std=c11 app.c $(pkg-config --cflags --libs kache_capi)
 c++ -std=c++20 -mavx2 -O3 app.cpp $(pkg-config --cflags --libs kache_hash)
 ```
+
+In a prefix with both types, pkg-config's flags link the shared library, which the linker prefers.
 
 ## Conda
 

@@ -2,6 +2,13 @@
 
 Notable changes to *k*ache-hash, by release.
 
+## Unreleased
+
+### Added
+
+- Installs of the static and the shared libraries into one prefix, side by side, from which `find_package` takes the shared ones.
+- `KACHE_HASH_SHARED_LIBS`, which picks the libraries' type: the one that `find_package` takes, and the one that a build from source makes, over `BUILD_SHARED_LIBS`.
+
 ## 0.8.0 (2026-12-02)
 
 ### Added

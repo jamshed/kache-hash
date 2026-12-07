@@ -70,7 +70,7 @@ target_link_libraries(app PRIVATE kache_hash::kache_hash)
 ```
 
 `kache_hash::kache_hash` carries the include path and C++20, while the optimization and ISA flags stay the project's own; or pkg-config gives the flags of `kache_hash`, the headers, and of `kache_capi`.
-The libraries are static, or shared with `-DBUILD_SHARED_LIBS=ON`.
+The libraries are static, or shared with `-DBUILD_SHARED_LIBS=ON`; the two types can install into one prefix, side by side, where `find_package` takes the shared ones, or the static ones with `-DKACHE_HASH_SHARED_LIBS=OFF`.
 They compile for the building CPU, or for any CPU of the x86-64 level that `KACHE_HASH_ARCH` sets, for binaries that run elsewhere: `x86-64-v3` (AVX2) or `x86-64-v4` (AVX-512); `dispatch`, the default under conda-build, compiles their tables for both, and runs AVX-512's on CPUs with it; `none` leaves the ISA to the toolchain's flags.
 [The installation guide](docs/install.md) lists the build's options.
 
