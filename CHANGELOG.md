@@ -14,6 +14,9 @@ Notable changes to *k*ache-hash, by release.
 - Registering more than a table's 128 users overran its per-user state: `register_user` now aborts.
 - Inserts with a default-constructed token took the first user's place in the table's lock and counts: they now abort.
 - Tables with no resize workers lost keys as they grew: they now take one.
+- Load factors outside (0, 1] hung, crashed, or overfilled tables: the constructor now aborts on them, and `fits` rejects them.
+- Tiny load factors passed `fits` and `kache_new`'s checks, and then hung them: both now reject them.
+- Tables too large to support mapped and touched their overflow tables' memory before they aborted.
 - The tests took a thread per logical core by default, beyond a table's 128 users on larger hosts.
 
 ## 0.8.0 (2026-12-02)

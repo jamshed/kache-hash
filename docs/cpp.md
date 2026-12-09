@@ -72,7 +72,7 @@ A read's *k*-mer then occurs in the forward strand of the sequences inserted if 
 A table sized for `n` *k*-mers allocates the fewest buckets of 32 entries that hold them at its load factor, 0.8 by default, and doubles as more are added.
 After `n`, the constructor takes the number of threads for resizes, the load factor, and whether to round the bucket count up to a power of 2, false by default.
 A power of 2 sizing lowers the load, which speeds the operations, at up to twice the memory at most.
-A table has at most `2^32 - 1` buckets; `fits` tells whether a size is within that.
+A table has at most `2^32 - 1` buckets, at a load factor in (0, 1]; `fits` tells whether a size and load factor are within those, and the constructor aborts unless they are.
 `size`, `capacity`, `bucket_bytes`, and `key_distribution` describe a table: its *k*-mers, its slots, the bytes of its buckets, and the shares of its keys in their primary buckets, their secondary buckets, and the overflow table.
 
 The [API reference](https://jamshed.github.io/kache-hash/api/) documents each operation.

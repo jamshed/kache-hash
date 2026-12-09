@@ -29,7 +29,6 @@
 #include <algorithm>
 #include <barrier>
 #include <cassert>
-#include <cmath>
 
 #include <immintrin.h>
 
@@ -259,6 +258,10 @@ private:
     // factor `lf`: the fewest whose resize threshold exceeds `max_sz`, rounded
     // up to a power of 2 iff `pow2`.
     static std::size_t cap_for(std::size_t max_sz, double lf, bool pow2);
+
+    // Returns `cap_for(max_sz, lf, pow2)`, and aborts the program unless
+    // `fits(max_sz, lf, pow2)`.
+    static std::size_t checked_cap_for(std::size_t max_sz, double lf, bool pow2);
 
     // Returns the primary bucket of the minimizer hash `h` in a table of `cap`
     // buckets: the high half of `cap` times the hash's low 32 bits. Doubling
@@ -623,12 +626,13 @@ public:
     // Constructs a streaming k-mer hash table to support up-to `max_sz` k-mers,
     // with a maximum load-factor of `lf`. Its bucket count is the fewest for
     // `max_sz` k-mers at that load, rounded up to a power of 2 iff `pow2_cap`.
-    // Resizes use `resize_worker_c` threads, at least one.
+    // Resizes use `resize_worker_c` threads, at least one. Aborts the program
+    // unless the table `fits`.
     Streaming_Kmer_Hash_Table(std::size_t max_sz = 1 << 22, uint64_t resize_worker_c = 16, double lf = lf_default_, bool pow2_cap = false);
 
-    // Returns whether a table constructed for `max_sz` k-mers at load factor
-    // `lf`, rounded up to a power of 2 iff `pow2_cap`, is within the most
-    // buckets supported.
+    // Returns whether `lf` is in `(0, 1]`, and a table constructed for
+    // `max_sz` k-mers at load factor `lf`, rounded up to a power of 2 iff
+    // `pow2_cap`, is within the most buckets supported.
     static bool fits(std::size_t max_sz, double lf, bool pow2_cap);
 
     Streaming_Kmer_Hash_Table(const Streaming_Kmer_Hash_Table&) = delete;
@@ -785,7 +789,7 @@ public:
 template <uint16_t k, bool mt_, typename T_, uint16_t l>
 inline Streaming_Kmer_Hash_Table<k, mt_, T_, l>::Streaming_Kmer_Hash_Table(const std::size_t max_sz, const uint64_t resize_worker_c, const double lf, const bool pow2_cap):
       lf(lf)
-    , cap_(cap_for(max_sz, lf, pow2_cap))
+    , cap_(checked_cap_for(max_sz, lf, pow2_cap))
     , resize_th(capacity() * lf)
     , ov(new ov_t(std::max<std::size_t>(ov_min_cap, capacity() * of_default), resize_worker_c))
     , ov_new(nullptr)
@@ -797,12 +801,6 @@ inline Streaming_Kmer_Hash_Table<k, mt_, T_, l>::Streaming_Kmer_Hash_Table(const
     , ov_sz(0)
     , ov_checkpoint(max_user, Padded<uint64_t>(0))
 {
-    if(cap_ > max_cap)
-    {
-        std::cerr << "A table of " << cap_ << " buckets exceeds the most supported, " << max_cap << ". Aborting.\n";
-        std::abort();
-    }
-
     set_ov_th();
 
     // Map the table up front, in parallel, rather than on first touches by the updates. The metadata comes zeroed:
@@ -814,8 +812,8 @@ inline Streaming_Kmer_Hash_Table<k, mt_, T_, l>::Streaming_Kmer_Hash_Table(const
 template <uint16_t k, bool mt_, typename T_, uint16_t l>
 inline bool Streaming_Kmer_Hash_Table<k, mt_, T_, l>::fits(const std::size_t max_sz, const double lf, const bool pow2_cap)
 {
-    // NB: The first test keeps the bucket count in range of `cap_for`'s conversion.
-    return max_sz / lf / B <= max_cap && cap_for(max_sz, lf, pow2_cap) <= max_cap;
+    // NB: The first two tests fail on NaNs, and the third keeps `cap_for`'s start in range of its conversion.
+    return lf > 0 && lf <= 1 && (max_sz + 1.0) / lf / B <= max_cap && cap_for(max_sz, lf, pow2_cap) <= max_cap;
 }
 
 
@@ -1018,11 +1016,27 @@ inline auto Streaming_Kmer_Hash_Table<k, mt_, T_, l>::set_cs(const cs_vec v, con
 template <uint16_t k, bool mt_, typename T_, uint16_t l>
 inline std::size_t Streaming_Kmer_Hash_Table<k, mt_, T_, l>::cap_for(const std::size_t max_sz, const double lf, const bool pow2)
 {
-    auto cap = std::max<std::size_t>(1, static_cast<std::size_t>(std::ceil(max_sz / lf / B)));
+    // NB: The count starts at `(max_sz + 1) / (B · lf)`, rounded down, at most a step short of the loop's end, rather
+    // than at `max_sz / (B · lf)`, `1 / (B · lf)` steps short: billions at a tiny `lf`.
+    auto cap = std::max<std::size_t>(1, static_cast<std::size_t>((max_sz + 1.0) / lf / B));
     while(static_cast<uint64_t>(cap * B * lf) <= max_sz)    // As `resize_th` takes it; it can round onto `max_sz`.
         cap++;
 
     return pow2 ? ceil_pow_2(cap) : cap;
+}
+
+
+template <uint16_t k, bool mt_, typename T_, uint16_t l>
+inline std::size_t Streaming_Kmer_Hash_Table<k, mt_, T_, l>::checked_cap_for(const std::size_t max_sz, const double lf, const bool pow2)
+{
+    if(!fits(max_sz, lf, pow2))
+    {
+        std::cerr << "A table for " << max_sz << " keys at load factor " << lf << " is out of range: the load factor must be in (0, 1], "
+                     "and the table within " << max_cap << " buckets. Aborting.\n";
+        std::abort();
+    }
+
+    return cap_for(max_sz, lf, pow2);
 }
 
 

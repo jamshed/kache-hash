@@ -435,6 +435,8 @@ int main(const int argc, const char* const argv[])
         x.expected_keys = n, x.pow2_capacity = p;
         expect(kache_new(&x, &t) == KACHE_EINVAL && t == nullptr, "new rejects tables beyond the most buckets");
     }
+    o = kache_default_options(31, 4), o.expected_keys = 0, o.load_factor = 1e-300;
+    expect(kache_new(&o, &t) == KACHE_EINVAL && t == nullptr, "new rejects load factors too small for the most buckets");
     for(const uint32_t p : {0u, 1u})
     {
         auto x = kache_default_options(31, 0);
