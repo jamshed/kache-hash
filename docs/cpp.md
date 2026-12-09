@@ -20,7 +20,7 @@ class Streaming_Kmer_Hash_Table
 The table operates on whole sequences: an operation goes through all the *k*-mers of a sequence, or of a batch of sequences such as reads.
 Characters other than `ACGT` split the sequences.
 A table keeps each *k*-mer in its canonical form, the lesser of it and its reverse complement, so that lookups find a *k*-mer in either orientation.
-Each user thread registers once for a *token*, which its inserts require:
+Each user thread, up to 128 per table, registers once for a *token*, which its inserts require:
 
 ```cpp
 #include <kache_hash/Streaming_Kmer_Hash_Table.hpp>

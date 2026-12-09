@@ -171,7 +171,7 @@ int kache_register(kache_table* const t, uint32_t* const user) noexcept
 
     return guard([&]()
     {
-        // The table doesn't bound its users, so the interface does.
+        // The table aborts past its most users, so the interface refuses them first.
         const std::lock_guard<std::mutex> lock(t->reg);
         const auto u = t->user_c.load(std::memory_order_relaxed);
         if(u == KACHE_MAX_USERS)

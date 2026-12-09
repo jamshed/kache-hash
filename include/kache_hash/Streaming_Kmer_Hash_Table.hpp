@@ -602,6 +602,9 @@ private:
     template <typename F, typename V>
     __attribute__((noinline)) bool ov_update(Kmer<k> key, const F& f, const V& val, bool& full);
 
+    // Aborts the program, for an insert with an unregistered token.
+    __attribute__((noinline, cold, noreturn)) static void abort_unregistered();
+
     // Updates the table with the k-mers of the sequences `seqs[0..c)` of
     // lengths `lens[0..c)`: inserts each absent k-mer with value `val`, and in
     // a map, updates the value `v` of each present one to `f(v)`. Iff
@@ -736,8 +739,9 @@ public:
     // table.
     template <typename F> void for_each(const F& f, std::size_t w_c, std::size_t w_id) const;
 
-    // Registers a new user and returns a unique token for it.
-    Token register_user() { return Token(registered_thread_count++); }
+    // Registers a new user and returns a unique token for it. Registering more
+    // than `max_user` users aborts the program.
+    Token register_user();
 
     // Returns the percentages of keys in the table that are placed into their
     // primary bucket, their secondary buckets, and the overflow table. Their
@@ -764,14 +768,16 @@ class alignas(KACHE_HASH_CACHE_LINE_SIZE)
 
 private:
 
-    uint16_t id;    // Unique ID of the token.
+    uint16_t id;    // Unique ID of the token: `max_user` for an unregistered one.
 
     Token(const uint16_t id): id(id)
     {}
 
 public:
 
-    Token(): id(0)
+    // Constructs an unregistered token, a placeholder for one from
+    // `register_user`: inserts with it abort the program.
+    Token(): id(max_user)
     {}
 };
 
@@ -2224,10 +2230,21 @@ bool Streaming_Kmer_Hash_Table<k, mt_, T_, l>::ov_update(const Kmer<k> key, cons
 
 
 template <uint16_t k, bool mt_, typename T_, uint16_t l>
+void Streaming_Kmer_Hash_Table<k, mt_, T_, l>::abort_unregistered()
+{
+    std::cerr << "An insert with an unregistered token. Aborting.\n";
+    std::abort();
+}
+
+
+template <uint16_t k, bool mt_, typename T_, uint16_t l>
 template <bool orient_, typename F, typename V>
 __attribute__((flatten)) inline std::size_t Streaming_Kmer_Hash_Table<k, mt_, T_, l>::insert_or_update(const char* const* const seqs, const std::size_t* const lens, const std::size_t c, const F& f, const V& val, const Token& token)
 {
     static_assert(!orient_ || is_map_, "Orientations go into the values.");
+
+    if(KACHE_HASH_UNLIKELY(token.id >= max_user))
+        abort_unregistered();
 
     // The current minimizer run, its primary bucket `b` and secondary buckets `p` and `q`, and the buckets this
     // thread holds locked for it: none (0), `b` (1), or all three (3). Once `b` is found full, the run's remaining
@@ -2731,6 +2748,20 @@ inline void Streaming_Kmer_Hash_Table<k, mt_, T_, l>::for_each(const F& f, const
             f(key);
         else
             f(key, val);
+}
+
+
+template <uint16_t k, bool mt_, typename T_, uint16_t l>
+inline auto Streaming_Kmer_Hash_Table<k, mt_, T_, l>::register_user() -> Token
+{
+    const uint16_t id = registered_thread_count++;
+    if(id >= max_user)
+    {
+        std::cerr << "Registering " << id + 1 << " users exceeds the most supported, " << max_user << ". Aborting.\n";
+        std::abort();
+    }
+
+    return Token(id);
 }
 
 

@@ -9,6 +9,12 @@ Notable changes to *k*ache-hash, by release.
 - Installs of the static and the shared libraries into one prefix, side by side, from which `find_package` takes the shared ones.
 - `KACHE_HASH_SHARED_LIBS`, which picks the libraries' type: the one that `find_package` takes, and the one that a build from source makes, over `BUILD_SHARED_LIBS`.
 
+### Fixed
+
+- Registering more than a table's 128 users overran its per-user state: `register_user` now aborts.
+- Inserts with a default-constructed token took the first user's place in the table's lock and counts: they now abort.
+- The tests took a thread per logical core by default, beyond a table's 128 users on larger hosts.
+
 ## 0.8.0 (2026-12-02)
 
 ### Added
