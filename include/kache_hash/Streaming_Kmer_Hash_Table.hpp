@@ -623,7 +623,7 @@ public:
     // Constructs a streaming k-mer hash table to support up-to `max_sz` k-mers,
     // with a maximum load-factor of `lf`. Its bucket count is the fewest for
     // `max_sz` k-mers at that load, rounded up to a power of 2 iff `pow2_cap`.
-    // Resizes use `resize_worker_c` threads.
+    // Resizes use `resize_worker_c` threads, at least one.
     Streaming_Kmer_Hash_Table(std::size_t max_sz = 1 << 22, uint64_t resize_worker_c = 16, double lf = lf_default_, bool pow2_cap = false);
 
     // Returns whether a table constructed for `max_sz` k-mers at load factor
@@ -793,7 +793,7 @@ inline Streaming_Kmer_Hash_Table<k, mt_, T_, l>::Streaming_Kmer_Hash_Table(const
     , approx_sz(0)
     , checkpoint(max_user, Padded<uint64_t>(0))
     , checkpoint_step(step_for(resize_th))
-    , resize_worker_c(resize_worker_c)
+    , resize_worker_c(std::max<uint64_t>(resize_worker_c, 1))
     , ov_sz(0)
     , ov_checkpoint(max_user, Padded<uint64_t>(0))
 {
