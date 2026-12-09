@@ -708,7 +708,7 @@ public:
     // `g(i, r)` for the k-mer at index `i`, with `r` as `true` in a set, or
     // its value in a map, iff it is present, in an unspecified order.
     // Non-ACGT characters split the sequence, and their k-mers are skipped.
-    // Must not overlap updates that can resize the table.
+    // Must not overlap operations that modify the table.
     template <typename G> void find(const char* seq, std::size_t len, const G& g) const { find(&seq, &len, 1, [&](std::size_t, const std::size_t i, const find_ret_t& r){ g(i, r); }); }
 
     // Looks up the k-mers of the sequences `seqs[0..c)` of lengths
@@ -722,17 +722,16 @@ public:
     // orientation. Returns its value in a map, or `true` in a set, iff it is
     // present; `std::nullopt`, or `false`, otherwise, as for a k-mer with a
     // non-ACGT character. Streams of k-mers go faster through the sequence
-    // `find`s. Must not overlap updates that can resize the table.
+    // `find`s. Must not overlap operations that modify the table.
     find_ret_t find(const char* kmer) const;
 
     // Returns the number of k-mers of the sequence `seq` of length `len`
-    // present in the table. Must not overlap updates that can resize the
-    // table.
+    // present in the table. Must not overlap operations that modify the table.
     std::size_t count(const char* seq, std::size_t len) const { return count(&seq, &len, 1); }
 
     // Returns the number of k-mers of the sequences `seqs[0..c)` of lengths
-    // `lens[0..c)` present in the table. Must not overlap updates that can
-    // resize the table.
+    // `lens[0..c)` present in the table. Must not overlap operations that
+    // modify the table.
     std::size_t count(const char* const* seqs, const std::size_t* lens, std::size_t c) const;
 
     // Calls `f(x)` for each k-mer `x` in the set, or `f(x, v)` for each k-mer
@@ -1446,6 +1445,7 @@ void Streaming_Kmer_Hash_Table<k, mt_, T_, l>::try_grow_ov(const ov_t* const ov_
     if(ov == ov_seen && (full || ov_sz >= ov_th))
     {
         // Re-insert the keys into a table of twice the capacity, in parallel.
+        // NB: This frees the old table, so lookups, which take no locks, must not overlap inserts.
         auto* ov_2 = new ov_t(ov->capacity() * 2 * ov_t::lf_default(), resize_worker_c);
         std::vector<std::thread> W;
         W.reserve(resize_worker_c);

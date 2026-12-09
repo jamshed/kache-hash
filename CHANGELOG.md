@@ -18,6 +18,7 @@ Notable changes to *k*ache-hash, by release.
 - Tiny load factors passed `fits` and `kache_new`'s checks, and then hung them: both now reject them.
 - Tables too large to support mapped and touched their overflow tables' memory before they aborted.
 - The tests took a thread per logical core by default, beyond a table's 128 users on larger hosts.
+- The C++ guide and API reference let queries run alongside inserts while the table didn't grow: queries must not overlap inserts, as in the C interface and the Rust crates.
 
 ## 0.8.0 (2026-12-02)
 

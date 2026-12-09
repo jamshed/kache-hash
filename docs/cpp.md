@@ -51,7 +51,7 @@ This executes faster than a call per sequence.
 A map's `upsert` gives an absent *k*-mer the value it takes, and applies its function to a present one's.
 A map's `update` applies the function only to the present *k*-mers, and inserts none.
 `for_each` visits the *k*-mers in the share of worker `w_id`, of `w_c` shares; the shares partition the table, so that `w_c` threads can visit each *k*-mer once between them.
-Queries run alongside one another and `for_each`, and alongside inserts while the table doesn't grow; `update`s run alongside one another.
+Inserts run alongside one another, and `update`s alongside one another; queries and `for_each` run alongside one another once the inserts and `update`s are over.
 
 ## Orientations
 
