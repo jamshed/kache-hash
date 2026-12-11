@@ -291,8 +291,9 @@ private:
     static std::size_t filter_pos(uint64_t h);
 
     // Returns whether the spill filter of the bucket with metadata `md` marks
-    // the minimizer hash `h`.
-    static bool may_spill(const Metadata& md, uint64_t h);
+    // the minimizer hash `h`. Iff `atomic_`, it reads the filter atomically,
+    // for a bucket that others may mark meanwhile.
+    template <bool atomic_ = false> static bool may_spill(const Metadata& md, uint64_t h);
 
     // Marks the minimizer hash `h` in the spill filter of the bucket with
     // metadata `md`.
@@ -648,10 +649,12 @@ public:
     // Returns the number of bytes of the table's buckets.
     std::size_t bucket_bytes() const { return cap_ * Store::bucket_bytes; }
 
-    // Returns the size of the table.
+    // Returns the size of the table. Must not overlap operations that modify
+    // the table.
     std::size_t size() const;
 
-    // Returns the size of the overflow table.
+    // Returns the size of the overflow table. Must not overlap operations that
+    // modify the table.
     std::size_t overflow_size() const { return ov->size();  }
 
     // Inserts the k-mers of the sequence `seq` of length `len` into the set,
@@ -748,7 +751,8 @@ public:
 
     // Returns the percentages of keys in the table that are placed into their
     // primary bucket, their secondary buckets, and the overflow table. Their
-    // minimizers are recomputed, by as many threads as resizes take.
+    // minimizers are recomputed, by as many threads as resizes take. Must not
+    // overlap operations that modify the table.
     std::tuple<double, double, double> key_distribution() const;
 };
 
@@ -1097,25 +1101,32 @@ inline std::size_t Streaming_Kmer_Hash_Table<k, mt_, T_, l>::filter_pos(const ui
 
 
 template <uint16_t k, bool mt_, typename T_, uint16_t l>
+template <bool atomic_>
 inline bool Streaming_Kmer_Hash_Table<k, mt_, T_, l>::may_spill(const Metadata& md, const uint64_t h)
 {
     const auto i = filter_pos(h);
-    return md.flags[i / 8] & (1u << (i % 8));
+    if constexpr(atomic_)
+        return __atomic_load_n(&md.flags[i / 8], __ATOMIC_RELAXED) & (1u << (i % 8));
+    else
+        return md.flags[i / 8] & (1u << (i % 8));
 }
 
 
 template <uint16_t k, bool mt_, typename T_, uint16_t l>
 inline void Streaming_Kmer_Hash_Table<k, mt_, T_, l>::mark_spill(Metadata& md, const uint64_t h)
 {
-    // NB: Lock waiters CAS all of `flags[0]`, so marks go in under the bucket's lock where the bucket is shared.
+    // NB: Lock waiters CAS all of `flags[0]`, so marks go in under the bucket's lock where the bucket is shared. The
+    // holder alone writes the filter, but waiters and resizes read it meanwhile, so its bytes are stored atomically.
     const auto i = filter_pos(h);
-    md.flags[i / 8] |= (1u << (i % 8));
+    auto& w = md.flags[i / 8];
+    __atomic_store_n(&w, static_cast<uint8_t>(__atomic_load_n(&w, __ATOMIC_RELAXED) | (1u << (i % 8))), __ATOMIC_RELAXED);
 }
 
 
 template <uint16_t k, bool mt_, typename T_, uint16_t l>
 inline void Streaming_Kmer_Hash_Table<k, mt_, T_, l>::clear_spills(Metadata& md)
 {
+    // NB: Plain writes: only a resize's first phase clears filters, each worker with its buckets to itself.
     md.flags[0] &= Metadata::lock_mask;
     std::fill(md.flags + 1, std::end(md.flags), 0);
 }
@@ -1189,10 +1200,12 @@ inline void Streaming_Kmer_Hash_Table<k, mt_, T_, l>::unlock(const std::size_t b
         {
             // NB: A release store, so that the bucket's next holder finds this one's writes to it. It is the plain
             // store on x86-64, whose stores stay in order; cores with weak memory ordering, such as AArch64's, may
-            // otherwise show the flag unlocked before those writes.
+            // otherwise show the flag unlocked before those writes. The read is atomic, as the waiters' reads are: it
+            // races no write, but ThreadSanitizer counts their failed CASes as writes.
             auto& w = (resize_ ? md_new(b) : md(b)).flags[0];
-            assert(w & Metadata::lock_mask);
-            __atomic_store_n(&w, static_cast<uint8_t>(w & ~Metadata::lock_mask), __ATOMIC_RELEASE);
+            const auto cur = __atomic_load_n(&w, __ATOMIC_RELAXED);
+            assert(cur & Metadata::lock_mask);
+            __atomic_store_n(&w, static_cast<uint8_t>(cur & ~Metadata::lock_mask), __ATOMIC_RELEASE);
         }
 }
 
@@ -1339,7 +1352,7 @@ inline bool Streaming_Kmer_Hash_Table<k, mt_, T_, l>::insert_at_resize(const fla
         if(try_insert_at_resize(x, c, h, b))
             return false;
     }
-    else if(!may_spill(md_new(b), h))
+    else if(!may_spill<true>(md_new(b), h))
         lock<true>(b), mark_spill(md_new(b), h), unlock<true>(b);
 
     if(!sec)
@@ -2184,6 +2197,8 @@ template <bool write_, bool insert_>
 inline void Streaming_Kmer_Hash_Table<k, mt_, T_, l>::prefetch_slot(const Kmer_Desc& d, Sec_Cache& sc) const
 {
     const auto i = (insert_ ? bucket_of(d.h) : bucket_of(d));
+    // NB: Without the bucket's lock, an insert may read these checksums as others write them; they only steer
+    // prefetches, which a stale read misdirects at worst.
     const auto c_vec = load_cs(md(i));
     const auto cand = eq_mask(c_vec, splat_cs(d.c));
     if(!cand)
