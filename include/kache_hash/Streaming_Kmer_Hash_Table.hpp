@@ -1799,15 +1799,13 @@ inline void Streaming_Kmer_Hash_Table<k, mt_, T_, l>::stream_lanes_all(const cha
     Stretch G[lane_group_c * lane_c];
     std::size_t G_c[lane_group_c];  // Number of stretches in each group.
     std::size_t g_c = 0;    // Number of groups gathered, the last one possibly partial.
-    const auto flush = [&]()
-    {
-        stream_lanes<cont_, buckets_>(G, G_c, g_c, cap, pre_meta, pre_slot, op);
-        g_c = 0;
-    };
-    const auto open_group = [&]()   // Makes the last group a fresh one, flushing the groups first if full.
+
+    // Makes the last group a fresh one, first streaming the groups through `o`, i.e. `op`, if full.
+    // NB: It takes `op` rather than capturing it, as a closure holding `op` keeps the operation's state in memory.
+    const auto open_group = [&](const Op_& o)
     {
         if(g_c == lane_group_c)
-            flush();
+            stream_lanes<cont_, buckets_>(G, G_c, g_c, cap, pre_meta, pre_slot, o), g_c = 0;
         G_c[g_c++] = 0;
     };
 
@@ -1830,20 +1828,20 @@ inline void Streaming_Kmer_Hash_Table<k, mt_, T_, l>::stream_lanes_all(const cha
                         const auto p_c = G_c[g_c - 1];
                         std::copy(G + (g_c - 1) * lane_c, G + (g_c - 1) * lane_c + p_c, P);
                         g_c--;
-                        open_group();
+                        open_group(op);
                         for(std::size_t j = 0; j < lane_c; ++j)
                         {
                             const auto b = n * j / lane_c, b_e = n * (j + 1) / lane_c;
                             G[(g_c - 1) * lane_c + j] = {seq + s + b, b_e - b + (k - 1), q, s + b};
                         }
                         G_c[g_c - 1] = lane_c;
-                        open_group();
+                        open_group(op);
                         std::copy(P, P + p_c, G + (g_c - 1) * lane_c);
                         G_c[g_c - 1] = p_c;
                     }
                     else
                     {
-                        open_group();
+                        open_group(op);
                         for(std::size_t j = 0; j < lane_c; ++j)
                         {
                             const auto b = n * j / lane_c, b_e = n * (j + 1) / lane_c;
@@ -1855,7 +1853,7 @@ inline void Streaming_Kmer_Hash_Table<k, mt_, T_, l>::stream_lanes_all(const cha
                 else
                 {
                     if(g_c == 0 || G_c[g_c - 1] == lane_c)
-                        open_group();
+                        open_group(op);
                     G[(g_c - 1) * lane_c + G_c[g_c - 1]++] = {seq + s, e - s, q, s};
                 }
             }
@@ -1871,7 +1869,7 @@ inline void Streaming_Kmer_Hash_Table<k, mt_, T_, l>::stream_lanes_all(const cha
 
     const auto* const P = G + g_c * lane_c;
     if(g_c > 0)
-        flush();
+        stream_lanes<cont_, buckets_>(G, G_c, g_c, cap, pre_meta, pre_slot, op);
 
     for(std::size_t j = 0; j < p_c; ++j)
         stream_batched<buckets_>(P[j].t, P[j].len - (k - 1), P[j].q, P[j].base, cap, pre_meta, pre_slot, op);
