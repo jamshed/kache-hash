@@ -18,7 +18,8 @@
 // counts, sums, lookups, reductions, iterations, sizes and statistics, may run
 // concurrently with one another, but not with inserts or updates. The
 // functions that can fail return a status code, `KACHE_OK` on success, and
-// catch every exception of the table.
+// catch every exception of the table. An insert that fails to grow its table
+// ends the program, as it can't undo the growth midway.
 
 #include "version.hpp"
 

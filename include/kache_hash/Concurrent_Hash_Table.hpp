@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <cmath>
 #include <utility>
+#include <new>
 
 
 namespace kache_hash
@@ -88,6 +89,7 @@ public:
     // Constructs a concurrent hash table to support upto `max_n` elements, with
     // a maximum load-factor of `load_factor`. The object `hasher` is used to
     // hash the keys in the table. Mapping the table takes `thread_c` threads.
+    // Throws `std::bad_alloc` if the table can't be allocated.
     Concurrent_Hash_Table(std::size_t max_n, std::size_t thread_c = 1, double load_factor = lf_default_, T_hasher_ hasher = T_hasher_());
 
     ~Concurrent_Hash_Table();
@@ -177,6 +179,13 @@ inline Concurrent_Hash_Table<T_key_, T_val_, T_hasher_>::Concurrent_Hash_Table(c
     , T(allocate_huge<Key_Val_Pair>(capacity_))
     , lock(allocate_huge<Spin_Lock>(capacity_))
 {
+    if(!T || !lock)
+    {
+        // NB: A constructor that throws gets no destructor call, so it frees what it holds itself.
+        deallocate_huge(T, capacity_), deallocate_huge(lock, capacity_);
+        throw std::bad_alloc();
+    }
+
     std::memset(reinterpret_cast<char*>(&empty_key_), 0, sizeof(empty_key_));   // The fresh slots are empty already.
 
     // Map the table up front, in parallel; else probes would first read its pages, mapping the shared huge zero page,

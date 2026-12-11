@@ -48,7 +48,7 @@ const auto inserted = set.insert(seq, len, set_token);  // Number of k-mers newl
 
 Batching sequences, such as reads, into one call lets the table describe their *k*-mers at once.
 This executes faster than a call per sequence.
-A map's `upsert` gives an absent *k*-mer the value it takes, and applies its function to a present one's.
+A map's `upsert` gives an absent *k*-mer the value it takes, and applies its function, which must not throw, to a present one's.
 A map's `update` applies the function only to the present *k*-mers, and inserts none.
 `for_each` visits the *k*-mers in the share of worker `w_id`, of `w_c` shares; the shares partition the table, so that `w_c` threads can visit each *k*-mer once between them.
 Inserts run alongside one another, and `update`s alongside one another; queries and `for_each` run alongside one another once the inserts and `update`s are over.
@@ -73,6 +73,7 @@ A table sized for `n` *k*-mers allocates the fewest buckets of 32 entries that h
 After `n`, the constructor takes the number of threads for resizes, the load factor, and whether to round the bucket count up to a power of 2, false by default.
 A power of 2 sizing lowers the load, which speeds the operations, at up to twice the memory at most.
 A table has at most `2^32 - 1` buckets, at a load factor in (0, 1]; `fits` tells whether a size and load factor are within those, and the constructor aborts unless they are.
+The constructor throws `std::bad_alloc` if it can't allocate the table, and an insert that fails to grow it ends the program.
 `size`, `capacity`, `bucket_bytes`, and `key_distribution` describe a table: its *k*-mers, its slots, the bytes of its buckets, and the shares of its keys in their primary buckets, their secondary buckets, and the overflow table.
 
 The [API reference](https://jamshed.github.io/kache-hash/api/) documents each operation.

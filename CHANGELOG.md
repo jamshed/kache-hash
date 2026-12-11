@@ -21,6 +21,8 @@ Notable changes to *k*ache-hash, by release.
 - The C++ guide and API reference let queries run alongside inserts while the table didn't grow: queries must not overlap inserts, as in the C interface and the Rust crates.
 - On CPUs that order memory weakly, such as AArch64's, concurrent inserts lost keys: buckets' unlocks didn't release their holders' writes, and the table's lock let inserts run during resizes. Both now order memory as they must. Thanks to Yoshihiro Shibuya ([#4](https://github.com/jamshed/kache-hash/pull/4)) and rbartelme ([#5](https://github.com/jamshed/kache-hash/pull/5)), who reported them with fixes.
 - Inserts and resizes marked buckets' spill filters, and inserts stored the overflow tables' keys, as others read them: a data race in C++. Those accesses are now atomic.
+- Tables whose memory couldn't be allocated crashed as they were constructed: the constructors now throw `std::bad_alloc`, and `kache_new` returns `KACHE_ENOMEM`.
+- Inserts that failed to grow their tables, or whose functions threw, left the tables locked, and later operations hung: such an insert now ends the program.
 
 ## 0.8.0 (2026-12-02)
 
