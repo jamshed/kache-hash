@@ -2,6 +2,32 @@
 
 Notable changes to *k*ache-hash, by release.
 
+## 0.8.1 (2026-12-18)
+
+### Added
+
+- Installs of the static and the shared libraries into one prefix, side by side, from which `find_package` takes the shared ones.
+- `KACHE_HASH_SHARED_LIBS`, which picks the libraries' type: the one that `find_package` takes, and the one that a build from source makes, over `BUILD_SHARED_LIBS`.
+
+### Changed
+
+- Inserts keep their state in registers, for faster builds: GCC kept it in memory, in the closures of their lambdas.
+
+### Fixed
+
+- Registering more than a table's 128 users overran its per-user state: `register_user` now aborts.
+- Inserts with a default-constructed token took the first user's place in the table's lock and counts: they now abort.
+- Tables with no resize workers lost keys as they grew: they now take one.
+- Load factors outside (0, 1] hung, crashed, or overfilled tables: the constructor now aborts on them, and `fits` rejects them.
+- Tiny load factors passed `fits` and `kache_new`'s checks, and then hung them: both now reject them.
+- Tables too large to support mapped and touched their overflow tables' memory before they aborted.
+- The tests took a thread per logical core by default, beyond a table's 128 users on larger hosts.
+- The C++ guide and API reference let queries run alongside inserts while the table didn't grow: queries must not overlap inserts, as in the C interface and the Rust crates.
+- On CPUs that order memory weakly, such as AArch64's, concurrent inserts lost keys: buckets' unlocks didn't release their holders' writes, and the table's lock let inserts run during resizes. Both now order memory as they must. Thanks to Yoshihiro Shibuya ([#4](https://github.com/jamshed/kache-hash/pull/4)) and rbartelme ([#5](https://github.com/jamshed/kache-hash/pull/5)), who reported them with fixes.
+- Inserts and resizes marked buckets' spill filters, and inserts stored the overflow tables' keys, as others read them: a data race in C++. Those accesses are now atomic.
+- Tables whose memory couldn't be allocated crashed as they were constructed: the constructors now throw `std::bad_alloc`, and `kache_new` returns `KACHE_ENOMEM`.
+- Inserts that failed to grow their tables, or whose functions threw, left the tables locked, and later operations hung: such an insert now ends the program.
+
 ## 0.8.0 (2026-12-02)
 
 ### Added

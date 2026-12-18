@@ -11,7 +11,11 @@ find_package(ZLIB REQUIRED)
 
 set(KACHE_HASH_TEST_DATA ${PROJECT_SOURCE_DIR}/data CACHE PATH "The datasets of the full tests (scripts/fetch-data.sh small).")
 cmake_host_system_information(RESULT KACHE_HASH_CORES QUERY NUMBER_OF_LOGICAL_CORES)
-set(KACHE_HASH_TEST_THREADS ${KACHE_HASH_CORES} CACHE STRING "Threads of the concurrent tests.")
+set(default_threads ${KACHE_HASH_CORES})
+if(default_threads GREATER 128) # A table's most users.
+    set(default_threads 128)
+endif()
+set(KACHE_HASH_TEST_THREADS ${default_threads} CACHE STRING "Threads of the concurrent tests, at most 128: a table's most users.")
 set(T ${KACHE_HASH_TEST_THREADS})
 
 
@@ -129,7 +133,8 @@ else()
 endif()
 
 
-# The consumers, of the static and the shared installs and of the sources, with this build's compilers.
+# The consumers, of the static and the shared installs, apart and side by side, and of the sources, with this build's
+# compilers.
 set(KACHE_HASH_CONSUMER_ARGS -DCMAKE_C_COMPILER=${CMAKE_C_COMPILER} -DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER})
 if(CMAKE_OSX_ARCHITECTURES)
     list(APPEND KACHE_HASH_CONSUMER_ARGS -DCMAKE_OSX_ARCHITECTURES=${CMAKE_OSX_ARCHITECTURES})

@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <cmath>
 #include <utility>
+#include <new>
 
 
 namespace kache_hash
@@ -35,7 +36,7 @@ struct Hash
 template <typename T_key_, typename T_val_, typename T_hasher_>
 class Concurrent_Hash_Table
 {
-    static_assert(sizeof(T_key_) <= 8, "Key for concurrent hash table must have size at most 8 bytes for atomic-read guarantees to hold.");
+    static_assert(sizeof(T_key_) <= 8 && __atomic_always_lock_free(sizeof(T_key_), 0), "Keys are read and stored atomically, without locks.");
 
     class Iterator;
     friend class Iterator;
@@ -52,6 +53,15 @@ private:
 
     // Returns the bitwise complement of the key `key`: a key's stored form.
     static T_key_ stored(T_key_ key);
+
+    // Returns the key at the `i`'th slot, in its stored form, read atomically.
+    // NB: Inserts read keys without the slots' locks as others store them, so
+    // they read and store keys atomically, and values only under the locks.
+    // Lookups, sizes, and iterations don't overlap inserts: they read plainly.
+    T_key_ key_at(std::size_t i) const;
+
+    // Stores the key `key_st`, in its stored form, at the `i`'th slot.
+    void set_key(std::size_t i, T_key_ key_st);
 
     static constexpr double lf_default_ = 0.8;  // Default maximum load-factor supported.
 
@@ -79,6 +89,7 @@ public:
     // Constructs a concurrent hash table to support upto `max_n` elements, with
     // a maximum load-factor of `load_factor`. The object `hasher` is used to
     // hash the keys in the table. Mapping the table takes `thread_c` threads.
+    // Throws `std::bad_alloc` if the table can't be allocated.
     Concurrent_Hash_Table(std::size_t max_n, std::size_t thread_c = 1, double load_factor = lf_default_, T_hasher_ hasher = T_hasher_());
 
     ~Concurrent_Hash_Table();
@@ -90,6 +101,7 @@ public:
     static constexpr double lf_default() { return lf_default_; }
 
     // Returns the size of the table. It costs linear in the size of the table.
+    // Must not overlap inserts.
     std::size_t size() const;
 
     // Inserts the key `key` with value `val` into the table. Returns `nullptr`
@@ -106,12 +118,13 @@ public:
     template <typename F_> std::optional<T_val_> upsert(T_key_ key, T_val_ val, const F_& f, bool& full);
 
     // Searches for `key` in the table and returns the address of the value
-    // associated to it iff it is found. Returns `nullptr` otherwise.
+    // associated to it iff it is found. Returns `nullptr` otherwise. Must not
+    // overlap inserts.
     const T_val_* find(T_key_ key) const;
 
     // Searches for `key` in the table and returns the address of the value
     // associated to it iff it is found, for updates in place. Returns
-    // `nullptr` otherwise.
+    // `nullptr` otherwise. Must not overlap inserts.
     T_val_* find(T_key_ key);
 
     // Prefetches the first slot probed for `key`, and its lock iff `write_`,
@@ -119,7 +132,8 @@ public:
     template <bool write_> void prefetch(T_key_ key) const;
 
     // Returns an iterator for the key-value pairs in the table that belongs to
-    // a group of `it_count` iterators and has an ID `it_id` in the group.
+    // a group of `it_count` iterators and has an ID `it_id` in the group. Its
+    // iteration must not overlap inserts.
     Iterator iterator(const std::size_t it_count, const std::size_t it_id) { return Iterator(*this, it_count, it_id); }
 
     // Returns the memory of the range of slots of the iterator with ID `it_id`
@@ -165,6 +179,13 @@ inline Concurrent_Hash_Table<T_key_, T_val_, T_hasher_>::Concurrent_Hash_Table(c
     , T(allocate_huge<Key_Val_Pair>(capacity_))
     , lock(allocate_huge<Spin_Lock>(capacity_))
 {
+    if(!T || !lock)
+    {
+        // NB: A constructor that throws gets no destructor call, so it frees what it holds itself.
+        deallocate_huge(T, capacity_), deallocate_huge(lock, capacity_);
+        throw std::bad_alloc();
+    }
+
     std::memset(reinterpret_cast<char*>(&empty_key_), 0, sizeof(empty_key_));   // The fresh slots are empty already.
 
     // Map the table up front, in parallel; else probes would first read its pages, mapping the shared huge zero page,
@@ -194,6 +215,22 @@ inline T_key_ Concurrent_Hash_Table<T_key_, T_val_, T_hasher_>::stored(const T_k
 
 
 template <typename T_key_, typename T_val_, typename T_hasher_>
+inline T_key_ Concurrent_Hash_Table<T_key_, T_val_, T_hasher_>::key_at(const std::size_t i) const
+{
+    T_key_ key;
+    __atomic_load(&T[i].key, &key, __ATOMIC_RELAXED);
+    return key;
+}
+
+
+template <typename T_key_, typename T_val_, typename T_hasher_>
+inline void Concurrent_Hash_Table<T_key_, T_val_, T_hasher_>::set_key(const std::size_t i, T_key_ key_st)
+{
+    __atomic_store(&T[i].key, &key_st, __ATOMIC_RELAXED);
+}
+
+
+template <typename T_key_, typename T_val_, typename T_hasher_>
 inline std::size_t Concurrent_Hash_Table<T_key_, T_val_, T_hasher_>::size() const
 {
     std::size_t sz = 0;
@@ -214,11 +251,11 @@ inline const T_val_* Concurrent_Hash_Table<T_key_, T_val_, T_hasher_>::insert(co
     std::size_t i = hash_to_idx(hash(key));
     for(std::size_t tried_slots = 0; tried_slots < capacity_; ++tried_slots, i = next_index(i))
     {
-        if(T[i].key == empty_key_)
+        if(key_at(i) == empty_key_)
         {
             lock[i].lock();
-            if(T[i].key == empty_key_)
-                T[i].key = key_st, T[i].val = val,
+            if(key_at(i) == empty_key_)
+                set_key(i, key_st), T[i].val = val,
                 success = true;
             lock[i].unlock();
 
@@ -226,7 +263,7 @@ inline const T_val_* Concurrent_Hash_Table<T_key_, T_val_, T_hasher_>::insert(co
                 return nullptr;
         }
 
-        if(T[i].key == key_st)
+        if(key_at(i) == key_st)
             return &T[i].val;
     }
 
@@ -246,11 +283,11 @@ inline std::optional<T_val_> Concurrent_Hash_Table<T_key_, T_val_, T_hasher_>::u
     std::size_t i = hash_to_idx(hash(key));
     for(std::size_t tried_slots = 0; tried_slots < capacity_; ++tried_slots, i = next_index(i))
     {
-        if(T[i].key == empty_key_)
+        if(key_at(i) == empty_key_)
         {
             lock[i].lock();
-            if(T[i].key == empty_key_)
-                T[i].key = key_st, T[i].val = val,
+            if(key_at(i) == empty_key_)
+                set_key(i, key_st), T[i].val = val,
                 success = true;
             lock[i].unlock();
 
@@ -258,7 +295,7 @@ inline std::optional<T_val_> Concurrent_Hash_Table<T_key_, T_val_, T_hasher_>::u
                 return std::nullopt;
         }
 
-        if(T[i].key == key_st)
+        if(key_at(i) == key_st)
         {
             lock[i].lock();
             const auto old_val = T[i].val;

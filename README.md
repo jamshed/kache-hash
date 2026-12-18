@@ -5,6 +5,7 @@
 [![crates.io](https://img.shields.io/crates/v/kache-hash.svg)](https://crates.io/crates/kache-hash)
 [![License: BSD-3-Clause](https://img.shields.io/badge/license-BSD--3--Clause-blue.svg)](LICENSE)
 [![bioRxiv](https://img.shields.io/badge/bioRxiv-10.64898%2F2026.02.13.705625-b31b1b.svg)](https://doi.org/10.64898/2026.02.13.705625)
+[![Zenodo](https://img.shields.io/badge/Zenodo-10.5281%2Fzenodo.24757448-blue.svg)](https://doi.org/10.5281/zenodo.24757448)
 
 *k*-mers (substrings of length *k* from DNA sequences) are fundamental building blocks in computational genomics.
 *k*ache-hash is a dynamic, concurrent, and cache-efficient hash table for streaming *k*-mer operations, where sequences of consecutive *k*-mers are processed in order.
@@ -63,13 +64,13 @@ A project then finds them with `find_package(kache_hash REQUIRED COMPONENTS capi
 
 ```cmake
 include(FetchContent)
-FetchContent_Declare(kache_hash GIT_REPOSITORY https://github.com/jamshed/kache-hash.git GIT_TAG v0.8.0 FIND_PACKAGE_ARGS)
+FetchContent_Declare(kache_hash GIT_REPOSITORY https://github.com/jamshed/kache-hash.git GIT_TAG v0.8.1 FIND_PACKAGE_ARGS)
 FetchContent_MakeAvailable(kache_hash)
 target_link_libraries(app PRIVATE kache_hash::kache_hash)
 ```
 
 `kache_hash::kache_hash` carries the include path and C++20, while the optimization and ISA flags stay the project's own; or pkg-config gives the flags of `kache_hash`, the headers, and of `kache_capi`.
-The libraries are static, or shared with `-DBUILD_SHARED_LIBS=ON`.
+The libraries are static, or shared with `-DBUILD_SHARED_LIBS=ON`; the two types can install into one prefix, side by side, where `find_package` takes the shared ones, or the static ones with `-DKACHE_HASH_SHARED_LIBS=OFF`.
 They compile for the building CPU, or for any CPU of the x86-64 level that `KACHE_HASH_ARCH` sets, for binaries that run elsewhere: `x86-64-v3` (AVX2) or `x86-64-v4` (AVX-512); `dispatch`, the default under conda-build, compiles their tables for both, and runs AVX-512's on CPUs with it; `none` leaves the ISA to the toolchain's flags.
 [The installation guide](docs/install.md) lists the build's options.
 
@@ -167,6 +168,8 @@ If you use *k*ache-hash, please cite the paper:
   doi     = {10.64898/2026.02.13.705625}
 }
 ```
+
+The software itself is archived on Zenodo: [doi:10.5281/zenodo.24757448](https://doi.org/10.5281/zenodo.24757448) stands for all its releases and resolves to the latest, and each release has a DOI of its own.
 
 ## License
 

@@ -35,6 +35,8 @@ If you use *k*ache-hash, please cite its paper:
 
 > J. Khan, R. Patro, and P. Pandey. *k*ache-hash: A Dynamic, Concurrent, and Cache-Efficient Hash Table for Streaming *k*-mer Operations. bioRxiv, 2026. [doi:10.64898/2026.02.13.705625](https://doi.org/10.64898/2026.02.13.705625)
 
+The software itself is archived on Zenodo: [doi:10.5281/zenodo.24757448](https://doi.org/10.5281/zenodo.24757448) stands for all its releases and resolves to the latest, and each release has a DOI of its own.
+
 ## License
 
 BSD-3-Clause, as *k*ache-hash's.

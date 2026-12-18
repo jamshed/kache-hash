@@ -223,14 +223,22 @@ target_compile_features(kache_hash INTERFACE cxx_std_20)
 target_link_libraries(kache_hash INTERFACE Threads::Threads)
 
 # Adds the compiled library `target` of the sources `ARGN`, with its alias `kache_hash::<target>`: static, or shared
-# with `BUILD_SHARED_LIBS`, exporting the symbols of its interface only, and position-independent either way. Its
-# sources take kache-hash's flags, and Release's in a build without a type, as a parent project's may be; its interface
-# takes neither, nor C++20. The sources after `DISPATCHED` hold the tables' code: with `KACHE_HASH_ARCH` dispatch, they
-# compile for x86-64-v3 and again for x86-64-v4, into the object library `<target>_avx512`, and the others, defining
-# `KACHE_HASH_DISPATCH`, pick one of the two builds at runtime.
+# with `KACHE_HASH_SHARED_LIBS` if set, and with `BUILD_SHARED_LIBS` otherwise, exporting the symbols of its interface
+# only, and position-independent either way. Its sources take kache-hash's flags, and Release's in a build without a
+# type, as a parent project's may be; its interface takes neither, nor C++20. The sources after `DISPATCHED` hold the
+# tables' code: with `KACHE_HASH_ARCH` dispatch, they compile for x86-64-v3 and again for x86-64-v4, into the object
+# library `<target>_avx512`, and the others, defining `KACHE_HASH_DISPATCH`, pick one of the two builds at runtime.
 function(kache_hash_add_library target)
     cmake_parse_arguments(PARSE_ARGV 1 lib "" "" "DISPATCHED")
-    add_library(${target} ${lib_UNPARSED_ARGUMENTS} ${lib_DISPATCHED})
+    set(type)
+    if(DEFINED KACHE_HASH_SHARED_LIBS)
+        if(KACHE_HASH_SHARED_LIBS)
+            set(type SHARED)
+        else()
+            set(type STATIC)
+        endif()
+    endif()
+    add_library(${target} ${type} ${lib_UNPARSED_ARGUMENTS} ${lib_DISPATCHED})
     add_library(kache_hash::${target} ALIAS ${target})
     target_include_directories(${target} PUBLIC $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>
                                                 $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
@@ -300,11 +308,16 @@ if(KACHE_HASH_INSTALL)
     install(TARGETS kache_hash EXPORT kache_hash_targets)
     install(EXPORT kache_hash_targets NAMESPACE kache_hash:: DESTINATION ${KACHE_HASH_CMAKE_DIR}
             FILE kache_hashTargets.cmake)
+    # A component's targets file is named by its library's type, `static` or `shared`, so that a static and a shared
+    # build may install into one prefix, side by side; the package's config loads one of the two.
     foreach(component capi counter)
         if(TARGET kache_${component})
+            get_target_property(type kache_${component} TYPE)
+            string(REGEX REPLACE "_LIBRARY$" "" type "${type}")
+            string(TOLOWER "${type}" type)
             install(TARGETS kache_${component} EXPORT kache_hash_${component}_targets)
             install(EXPORT kache_hash_${component}_targets NAMESPACE kache_hash:: DESTINATION ${KACHE_HASH_CMAKE_DIR}
-                    FILE kache_hash_${component}Targets.cmake)
+                    FILE kache_hash_${component}_${type}Targets.cmake)
         endif()
     endforeach()
 
@@ -330,13 +343,15 @@ if(KACHE_HASH_INSTALL)
     install(FILES ${PROJECT_BINARY_DIR}/kache_hash.pc DESTINATION ${CMAKE_INSTALL_DATADIR}/pkgconfig)
 
     if(TARGET kache_capi)
-        # A static library's dependencies, the C++ runtime and threads, are its consumers' to link too.
+        # A static library's dependencies, the C++ runtime and threads, are its consumers' to link too. In a prefix with
+        # both types, the last install's file serves both: a shared build's gives them with `pkg-config --static`.
         if(APPLE)
             set(KACHE_CAPI_PC_DEPS "-lc++")
         else()
             set(KACHE_CAPI_PC_DEPS "-lstdc++ -lm -pthread")
         endif()
-        if(BUILD_SHARED_LIBS)
+        get_target_property(type kache_capi TYPE)
+        if(type STREQUAL "SHARED_LIBRARY")
             set(KACHE_CAPI_PC_LIBS "")
             set(KACHE_CAPI_PC_LIBS_PRIVATE "${KACHE_CAPI_PC_DEPS}")
         else()

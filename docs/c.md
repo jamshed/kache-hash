@@ -39,6 +39,7 @@ A table's options size it as the C++ constructor does: for `expected_keys` at `l
 `kache_isa()` gives the ISA that the library's tables run, `"avx512"` or `"avx2"`, which a dispatching build picks by the CPU.
 
 The functions that can fail return a status code, `KACHE_OK` on success, which `kache_strerror` describes.
+An insert that fails to grow its table ends the program, as it can't undo the growth midway.
 Inserts run concurrently, each user on its own thread, as do updates.
 Queries run concurrently once the inserts and updates are over.
 A table registers up to `KACHE_MAX_USERS`, 128, users.

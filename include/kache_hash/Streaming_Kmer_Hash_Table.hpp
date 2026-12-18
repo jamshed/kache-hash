@@ -29,7 +29,7 @@
 #include <algorithm>
 #include <barrier>
 #include <cassert>
-#include <cmath>
+#include <new>
 
 #include <immintrin.h>
 
@@ -196,8 +196,8 @@ private:
         void prefetch_frontier(std::size_t i, std::size_t e) const;
 
         // Allocates the storage of `n` buckets, zeroed, and maps it in
-        // parallel with `t_c` threads.
-        void allocate(std::size_t n, std::size_t t_c);
+        // parallel with `t_c` threads. Returns whether it succeeded.
+        bool allocate(std::size_t n, std::size_t t_c);
 
         // Grows the storage from `n` to `m` buckets, keeping the first `n`
         // buckets; the new ones come zeroed. Returns whether it succeeded.
@@ -260,6 +260,10 @@ private:
     // up to a power of 2 iff `pow2`.
     static std::size_t cap_for(std::size_t max_sz, double lf, bool pow2);
 
+    // Returns `cap_for(max_sz, lf, pow2)`, and aborts the program unless
+    // `fits(max_sz, lf, pow2)`.
+    static std::size_t checked_cap_for(std::size_t max_sz, double lf, bool pow2);
+
     // Returns the primary bucket of the minimizer hash `h` in a table of `cap`
     // buckets: the high half of `cap` times the hash's low 32 bits. Doubling
     // `cap` maps the bucket `b` to `2b` or `2b + 1`.
@@ -288,8 +292,9 @@ private:
     static std::size_t filter_pos(uint64_t h);
 
     // Returns whether the spill filter of the bucket with metadata `md` marks
-    // the minimizer hash `h`.
-    static bool may_spill(const Metadata& md, uint64_t h);
+    // the minimizer hash `h`. Iff `atomic_`, it reads the filter atomically,
+    // for a bucket that others may mark meanwhile.
+    template <bool atomic_ = false> static bool may_spill(const Metadata& md, uint64_t h);
 
     // Marks the minimizer hash `h` in the spill filter of the bucket with
     // metadata `md`.
@@ -395,17 +400,24 @@ private:
     // least the overflow factor's share of the new capacity.
     std::size_t new_ov_size() const;
 
+    // Returns a new overflow table with room for `n` keys, mapped with the
+    // resize workers, for a growth. Aborts the program if it can't be
+    // allocated, as the growth can't be undone.
+    ov_t* new_ov(std::size_t n) const;
+
     // Resets the overflow table's size to `sz`, after a resize: none of the
     // users' counts are unflushed then.
     void reset_ov_size(uint64_t sz);
 
     // Doubles the overflow table iff it is due, or iff it is still `ov_seen`
     // and `full`, i.e. found full by an insertion.
-    __attribute__((noinline, cold)) void try_grow_ov(const ov_t* ov_seen, bool full);
+    // NB: This and `try_resize` are `noexcept`, as a growth that fails midway
+    // can't be undone: an exception in one terminates the program.
+    __attribute__((noinline, cold)) void try_grow_ov(const ov_t* ov_seen, bool full) noexcept;
 
     // Tries to resize the hash table to double its capacity: does so iff it is
     // due.
-    __attribute__((noinline, cold)) void try_resize();
+    __attribute__((noinline, cold)) void try_resize() noexcept;
 
     // Resizes the hash table to double its capacity in place: the arrays grow,
     // and a key at its primary bucket `b` moves to `2b` or `2b + 1`; else it is
@@ -598,9 +610,127 @@ private:
     // present one to `f(v)`. Returns whether it was absent. Sets `full` iff it
     // is absent and finds no room; then nothing changes.
     // NB: Out of line, as the streaming updates rarely reach the overflow
-    // table.
+    // table. `noexcept`, as `f` runs under a slot's lock: an exception from it
+    // terminates the program.
     template <typename F, typename V>
-    __attribute__((noinline)) bool ov_update(Kmer<k> key, const F& f, const V& val, bool& full);
+    __attribute__((noinline)) bool ov_update(Kmer<k> key, const F& f, const V& val, bool& full) noexcept;
+
+    // Aborts the program, for an insert with an unregistered token.
+    __attribute__((noinline, cold, noreturn)) static void abort_unregistered();
+
+    // The operation of `insert_or_update` on each k-mer, as `stream` takes it:
+    // it updates the table `M` with `f` and `val`, for the user with token
+    // `token`.
+    // NB: The update's state is the operation's own, and `stream` takes the
+    // operation by reference with no closure holding it, so that the compiler
+    // can keep the state in registers. Captured by reference in nested
+    // lambdas, the state stayed in memory, where GCC reloads it around atomic
+    // operations.
+    template <bool orient_, typename F, typename V>
+    class Insert_Op
+    {
+    public:
+
+        // Marks the operation as keeping state, which `stream_lanes_all` then passes rather than captures.
+        static constexpr bool keeps_state = true;
+
+        // Constructs the operation of the user with token `token` updating the
+        // table `M` with `f` and `val`, as `insert_or_update` does.
+        Insert_Op(Streaming_Kmer_Hash_Table& M, const F& f, const V& val, const Token& token);
+
+        // Updates the table with the k-mer `d`.
+        void operator()(const Kmer_Desc& d, std::size_t, std::size_t) const requires (!orient_);
+
+        // Updates the table with the k-mer `d`, which occurs in its canonical
+        // form iff `fwd`.
+        void operator()(const Kmer_Desc& d, std::size_t, std::size_t, bool fwd) const requires (orient_);
+
+        // Ends the update: releases the buckets held and the table's shared
+        // lock, and flushes the user's count of keys into its checkpoint.
+        // Returns the number of k-mers inserted.
+        std::size_t finish() const;
+
+    private:
+
+        Streaming_Kmer_Hash_Table& M;   // The table.
+        const F& f; // The update of present k-mers' values.
+        const V& val;   // The value of absent k-mers, or what `f` computes theirs from iff `orient_`.
+        const Token& token; // The user's token.
+
+        // The update's state.
+        struct State
+        {
+            // The current minimizer run, its primary bucket `b` and secondary
+            // buckets `p` and `q`, and the buckets this thread holds locked
+            // for it: none (0), `b` (1), or all three (3). Once `b` is found
+            // full, the run's remaining k-mers go through all three.
+            uint64_t run_h = 0;
+            bool in_run = false;
+            bool spilled = false;
+            std::size_t b = 0, p = 0, q = 0;
+            int held = 0;
+            cs_vec cs_b;    // The checksums of `b` while this thread holds it alone, kept in registers. Otherwise a
+                            // single checksum's store followed by the next probe's load of all of them may block store
+                            // forwarding.
+
+            std::size_t ins_c = 0;  // Number of k-mers inserted.
+
+            // The user's count of keys not yet flushed into `approx_sz` is
+            // `pending + (ins_c - flushed)`: `pending` from its earlier
+            // updates, the rest from this one. It is flushed, and a resize
+            // checked for, once `ins_c` reaches `due`.
+            std::size_t pending;
+            std::size_t flushed = 0;
+            std::size_t due;
+        };
+
+        // NB: Mutable, as `stream` applies its operation through a const
+        // reference.
+        mutable State s;
+
+        // Releases the buckets held.
+        void release() const;
+
+        // Flushes the user's count. Returns whether the table is due for a
+        // resize.
+        bool flush_count() const;
+
+        // Resizes the table, iff it is due.
+        void resize_now() const;
+
+        // Grows the overflow table, as `try_grow_ov(ov, full)` does.
+        void grow_ov_now(bool full) const;
+
+        // Accounts for a k-mer inserted, resizing the table if it is due.
+        void inserted() const;
+
+        // Returns `f(x...)`, for the calls of `f` under the table's locks;
+        // `ov_update` calls `f` itself for the overflow table.
+        // NB: `noexcept`, so that an exception from `f` terminates the program
+        // rather than leaving the locks held.
+        template <typename... X>
+        auto f_(const X... x) const noexcept;
+
+        // Places the k-mer `d` into the `i`'th bucket at slot `j`; `fwd` is
+        // as in `apply`.
+        void place(const Kmer_Desc& d, bool fwd, std::size_t i, std::size_t j) const;
+
+        // Applies the update to the value of the present k-mer at the `i`'th
+        // bucket's slot `j`; `fwd` is as in `apply`.
+        void found(bool fwd, std::size_t i, std::size_t j) const;
+
+        // Applies the overflow table's update with the k-mer `d`, holding no
+        // lock; `fwd` is as in `apply`. Returns `false` iff it found the
+        // overflow table full, having grown it instead; the update is to be
+        // retried then.
+        bool apply_overflow(const Kmer_Desc& d, bool fwd) const;
+
+        // Applies the update with the k-mer `d`, which occurs in its canonical
+        // form iff `fwd`; `fwd` matters iff `orient_`. Returns `false` iff it
+        // found the overflow table full, having grown it instead; the update
+        // is to be retried then.
+        bool apply(const Kmer_Desc& d, bool fwd) const;
+    };
 
     // Updates the table with the k-mers of the sequences `seqs[0..c)` of
     // lengths `lens[0..c)`: inserts each absent k-mer with value `val`, and in
@@ -620,12 +750,14 @@ public:
     // Constructs a streaming k-mer hash table to support up-to `max_sz` k-mers,
     // with a maximum load-factor of `lf`. Its bucket count is the fewest for
     // `max_sz` k-mers at that load, rounded up to a power of 2 iff `pow2_cap`.
-    // Resizes use `resize_worker_c` threads.
+    // Resizes use `resize_worker_c` threads, at least one. Aborts the program
+    // unless the table `fits`, and throws `std::bad_alloc` if it can't be
+    // allocated.
     Streaming_Kmer_Hash_Table(std::size_t max_sz = 1 << 22, uint64_t resize_worker_c = 16, double lf = lf_default_, bool pow2_cap = false);
 
-    // Returns whether a table constructed for `max_sz` k-mers at load factor
-    // `lf`, rounded up to a power of 2 iff `pow2_cap`, is within the most
-    // buckets supported.
+    // Returns whether `lf` is in `(0, 1]`, and a table constructed for
+    // `max_sz` k-mers at load factor `lf`, rounded up to a power of 2 iff
+    // `pow2_cap`, is within the most buckets supported.
     static bool fits(std::size_t max_sz, double lf, bool pow2_cap);
 
     Streaming_Kmer_Hash_Table(const Streaming_Kmer_Hash_Table&) = delete;
@@ -641,10 +773,12 @@ public:
     // Returns the number of bytes of the table's buckets.
     std::size_t bucket_bytes() const { return cap_ * Store::bucket_bytes; }
 
-    // Returns the size of the table.
+    // Returns the size of the table. Must not overlap operations that modify
+    // the table.
     std::size_t size() const;
 
-    // Returns the size of the overflow table.
+    // Returns the size of the overflow table. Must not overlap operations that
+    // modify the table.
     std::size_t overflow_size() const { return ov->size();  }
 
     // Inserts the k-mers of the sequence `seq` of length `len` into the set,
@@ -661,9 +795,9 @@ public:
     // Updates the associated value `v` of each k-mer of the sequence `seq` of
     // length `len` present in the map to `f(v)`, and inserts each absent one
     // with associated value `val`, one k-mer at a time, in an unspecified
-    // order. Non-ACGT characters split the sequence. Returns the number of
-    // k-mers inserted. The invoking user thread must provide its token
-    // `token`.
+    // order. `f` must not throw. Non-ACGT characters split the sequence.
+    // Returns the number of k-mers inserted. The invoking user thread must
+    // provide its token `token`.
     template <typename F, typename V = T_> std::size_t upsert(const char* seq, std::size_t len, const F& f, const V& val, const Token& token) requires (is_map_) { return insert_or_update(&seq, &len, 1, f, val, token); }
 
     // Upserts the k-mers of the sequences `seqs[0..c)` of lengths `lens[0..c)`
@@ -676,9 +810,9 @@ public:
     // of each k-mer to `f(v, fwd)`, from `T_()` for an absent one, one k-mer
     // at a time, in an unspecified order, where `fwd` is whether the k-mer
     // occurs in its canonical form, i.e. as is rather than as its reverse
-    // complement. `f` must have no side effects. Non-ACGT characters split the
-    // sequences. Returns the number of k-mers inserted. The invoking user
-    // thread must provide its token `token`.
+    // complement. `f` must have no side effects, and must not throw. Non-ACGT
+    // characters split the sequences. Returns the number of k-mers inserted.
+    // The invoking user thread must provide its token `token`.
     template <typename F> std::size_t upsert_oriented(const char* const* seqs, const std::size_t* lens, std::size_t c, const F& f, const Token& token) requires (is_map_ && std::is_invocable_r_v<T_, const F&, T_, bool>) { return insert_or_update<true>(seqs, lens, c, f, T_(), token); }
 
     // Updates the associated value `v` of each k-mer of the sequence `seq` of
@@ -701,7 +835,7 @@ public:
     // `g(i, r)` for the k-mer at index `i`, with `r` as `true` in a set, or
     // its value in a map, iff it is present, in an unspecified order.
     // Non-ACGT characters split the sequence, and their k-mers are skipped.
-    // Must not overlap updates that can resize the table.
+    // Must not overlap operations that modify the table.
     template <typename G> void find(const char* seq, std::size_t len, const G& g) const { find(&seq, &len, 1, [&](std::size_t, const std::size_t i, const find_ret_t& r){ g(i, r); }); }
 
     // Looks up the k-mers of the sequences `seqs[0..c)` of lengths
@@ -715,17 +849,16 @@ public:
     // orientation. Returns its value in a map, or `true` in a set, iff it is
     // present; `std::nullopt`, or `false`, otherwise, as for a k-mer with a
     // non-ACGT character. Streams of k-mers go faster through the sequence
-    // `find`s. Must not overlap updates that can resize the table.
+    // `find`s. Must not overlap operations that modify the table.
     find_ret_t find(const char* kmer) const;
 
     // Returns the number of k-mers of the sequence `seq` of length `len`
-    // present in the table. Must not overlap updates that can resize the
-    // table.
+    // present in the table. Must not overlap operations that modify the table.
     std::size_t count(const char* seq, std::size_t len) const { return count(&seq, &len, 1); }
 
     // Returns the number of k-mers of the sequences `seqs[0..c)` of lengths
-    // `lens[0..c)` present in the table. Must not overlap updates that can
-    // resize the table.
+    // `lens[0..c)` present in the table. Must not overlap operations that
+    // modify the table.
     std::size_t count(const char* const* seqs, const std::size_t* lens, std::size_t c) const;
 
     // Calls `f(x)` for each k-mer `x` in the set, or `f(x, v)` for each k-mer
@@ -736,12 +869,14 @@ public:
     // table.
     template <typename F> void for_each(const F& f, std::size_t w_c, std::size_t w_id) const;
 
-    // Registers a new user and returns a unique token for it.
-    Token register_user() { return Token(registered_thread_count++); }
+    // Registers a new user and returns a unique token for it. Registering more
+    // than `max_user` users aborts the program.
+    Token register_user();
 
     // Returns the percentages of keys in the table that are placed into their
     // primary bucket, their secondary buckets, and the overflow table. Their
-    // minimizers are recomputed, by as many threads as resizes take.
+    // minimizers are recomputed, by as many threads as resizes take. Must not
+    // overlap operations that modify the table.
     std::tuple<double, double, double> key_distribution() const;
 };
 
@@ -764,14 +899,16 @@ class alignas(KACHE_HASH_CACHE_LINE_SIZE)
 
 private:
 
-    uint16_t id;    // Unique ID of the token.
+    uint16_t id;    // Unique ID of the token: `max_user` for an unregistered one.
 
     Token(const uint16_t id): id(id)
     {}
 
 public:
 
-    Token(): id(0)
+    // Constructs an unregistered token, a placeholder for one from
+    // `register_user`: inserts with it abort the program.
+    Token(): id(max_user)
     {}
 };
 
@@ -779,7 +916,7 @@ public:
 template <uint16_t k, bool mt_, typename T_, uint16_t l>
 inline Streaming_Kmer_Hash_Table<k, mt_, T_, l>::Streaming_Kmer_Hash_Table(const std::size_t max_sz, const uint64_t resize_worker_c, const double lf, const bool pow2_cap):
       lf(lf)
-    , cap_(cap_for(max_sz, lf, pow2_cap))
+    , cap_(checked_cap_for(max_sz, lf, pow2_cap))
     , resize_th(capacity() * lf)
     , ov(new ov_t(std::max<std::size_t>(ov_min_cap, capacity() * of_default), resize_worker_c))
     , ov_new(nullptr)
@@ -787,29 +924,27 @@ inline Streaming_Kmer_Hash_Table<k, mt_, T_, l>::Streaming_Kmer_Hash_Table(const
     , approx_sz(0)
     , checkpoint(max_user, Padded<uint64_t>(0))
     , checkpoint_step(step_for(resize_th))
-    , resize_worker_c(resize_worker_c)
+    , resize_worker_c(std::max<uint64_t>(resize_worker_c, 1))
     , ov_sz(0)
     , ov_checkpoint(max_user, Padded<uint64_t>(0))
 {
-    if(cap_ > max_cap)
-    {
-        std::cerr << "A table of " << cap_ << " buckets exceeds the most supported, " << max_cap << ". Aborting.\n";
-        std::abort();
-    }
-
     set_ov_th();
 
     // Map the table up front, in parallel, rather than on first touches by the updates. The metadata comes zeroed:
     // checksum `0` denotes absence of a key.
-    T.allocate(cap_, resize_worker_c);
+    if(!T.allocate(cap_, resize_worker_c))
+    {
+        delete(ov);  // A constructor that throws gets no destructor call.
+        throw std::bad_alloc();
+    }
 }
 
 
 template <uint16_t k, bool mt_, typename T_, uint16_t l>
 inline bool Streaming_Kmer_Hash_Table<k, mt_, T_, l>::fits(const std::size_t max_sz, const double lf, const bool pow2_cap)
 {
-    // NB: The first test keeps the bucket count in range of `cap_for`'s conversion.
-    return max_sz / lf / B <= max_cap && cap_for(max_sz, lf, pow2_cap) <= max_cap;
+    // NB: The first two tests fail on NaNs, and the third keeps `cap_for`'s start in range of its conversion.
+    return lf > 0 && lf <= 1 && (max_sz + 1.0) / lf / B <= max_cap && cap_for(max_sz, lf, pow2_cap) <= max_cap;
 }
 
 
@@ -821,10 +956,14 @@ inline Streaming_Kmer_Hash_Table<k, mt_, T_, l>::~Streaming_Kmer_Hash_Table()
 
 
 template <uint16_t k, bool mt_, typename T_, uint16_t l>
-inline void Streaming_Kmer_Hash_Table<k, mt_, T_, l>::Store::allocate(const std::size_t n, const std::size_t t_c)
+inline bool Streaming_Kmer_Hash_Table<k, mt_, T_, l>::Store::allocate(const std::size_t n, const std::size_t t_c)
 {
     T = allocate_huge<Bucket>(n);
+    if(!T)
+        return false;
+
     parallel_prefault(T, n * sizeof(Bucket), t_c);
+    return true;
 }
 
 
@@ -1012,11 +1151,27 @@ inline auto Streaming_Kmer_Hash_Table<k, mt_, T_, l>::set_cs(const cs_vec v, con
 template <uint16_t k, bool mt_, typename T_, uint16_t l>
 inline std::size_t Streaming_Kmer_Hash_Table<k, mt_, T_, l>::cap_for(const std::size_t max_sz, const double lf, const bool pow2)
 {
-    auto cap = std::max<std::size_t>(1, static_cast<std::size_t>(std::ceil(max_sz / lf / B)));
+    // NB: The count starts at `(max_sz + 1) / (B · lf)`, rounded down, at most a step short of the loop's end, rather
+    // than at `max_sz / (B · lf)`, `1 / (B · lf)` steps short: billions at a tiny `lf`.
+    auto cap = std::max<std::size_t>(1, static_cast<std::size_t>((max_sz + 1.0) / lf / B));
     while(static_cast<uint64_t>(cap * B * lf) <= max_sz)    // As `resize_th` takes it; it can round onto `max_sz`.
         cap++;
 
     return pow2 ? ceil_pow_2(cap) : cap;
+}
+
+
+template <uint16_t k, bool mt_, typename T_, uint16_t l>
+inline std::size_t Streaming_Kmer_Hash_Table<k, mt_, T_, l>::checked_cap_for(const std::size_t max_sz, const double lf, const bool pow2)
+{
+    if(!fits(max_sz, lf, pow2))
+    {
+        std::cerr << "A table for " << max_sz << " keys at load factor " << lf << " is out of range: the load factor must be in (0, 1], "
+                     "and the table within " << max_cap << " buckets. Aborting.\n";
+        std::abort();
+    }
+
+    return cap_for(max_sz, lf, pow2);
 }
 
 
@@ -1078,25 +1233,32 @@ inline std::size_t Streaming_Kmer_Hash_Table<k, mt_, T_, l>::filter_pos(const ui
 
 
 template <uint16_t k, bool mt_, typename T_, uint16_t l>
+template <bool atomic_>
 inline bool Streaming_Kmer_Hash_Table<k, mt_, T_, l>::may_spill(const Metadata& md, const uint64_t h)
 {
     const auto i = filter_pos(h);
-    return md.flags[i / 8] & (1u << (i % 8));
+    if constexpr(atomic_)
+        return __atomic_load_n(&md.flags[i / 8], __ATOMIC_RELAXED) & (1u << (i % 8));
+    else
+        return md.flags[i / 8] & (1u << (i % 8));
 }
 
 
 template <uint16_t k, bool mt_, typename T_, uint16_t l>
 inline void Streaming_Kmer_Hash_Table<k, mt_, T_, l>::mark_spill(Metadata& md, const uint64_t h)
 {
-    // NB: Lock waiters CAS all of `flags[0]`, so marks go in under the bucket's lock where the bucket is shared.
+    // NB: Lock waiters CAS all of `flags[0]`, so marks go in under the bucket's lock where the bucket is shared. The
+    // holder alone writes the filter, but waiters and resizes read it meanwhile, so its bytes are stored atomically.
     const auto i = filter_pos(h);
-    md.flags[i / 8] |= (1u << (i % 8));
+    auto& w = md.flags[i / 8];
+    __atomic_store_n(&w, static_cast<uint8_t>(__atomic_load_n(&w, __ATOMIC_RELAXED) | (1u << (i % 8))), __ATOMIC_RELAXED);
 }
 
 
 template <uint16_t k, bool mt_, typename T_, uint16_t l>
 inline void Streaming_Kmer_Hash_Table<k, mt_, T_, l>::clear_spills(Metadata& md)
 {
+    // NB: Plain writes: only a resize's first phase clears filters, each worker with its buckets to itself.
     md.flags[0] &= Metadata::lock_mask;
     std::fill(md.flags + 1, std::end(md.flags), 0);
 }
@@ -1168,16 +1330,14 @@ inline void Streaming_Kmer_Hash_Table<k, mt_, T_, l>::unlock(const std::size_t b
     if constexpr(mt_ || resize_)
         if(mt_ || resize_worker_c > 1)
         {
-            if constexpr(!resize_)
-            {
-                assert(md(b).flags[0] & Metadata::lock_mask);
-                md(b).flags[0] &= ~Metadata::lock_mask;
-            }
-            else
-            {
-                assert(md_new(b).flags[0] & Metadata::lock_mask);
-                md_new(b).flags[0] &= ~Metadata::lock_mask;
-            }
+            // NB: A release store, so that the bucket's next holder finds this one's writes to it. It is the plain
+            // store on x86-64, whose stores stay in order; cores with weak memory ordering, such as AArch64's, may
+            // otherwise show the flag unlocked before those writes. The read is atomic, as the waiters' reads are: it
+            // races no write, but ThreadSanitizer counts their failed CASes as writes.
+            auto& w = (resize_ ? md_new(b) : md(b)).flags[0];
+            const auto cur = __atomic_load_n(&w, __ATOMIC_RELAXED);
+            assert(cur & Metadata::lock_mask);
+            __atomic_store_n(&w, static_cast<uint8_t>(cur & ~Metadata::lock_mask), __ATOMIC_RELEASE);
         }
 }
 
@@ -1324,7 +1484,7 @@ inline bool Streaming_Kmer_Hash_Table<k, mt_, T_, l>::insert_at_resize(const fla
         if(try_insert_at_resize(x, c, h, b))
             return false;
     }
-    else if(!may_spill(md_new(b), h))
+    else if(!may_spill<true>(md_new(b), h))
         lock<true>(b), mark_spill(md_new(b), h), unlock<true>(b);
 
     if(!sec)
@@ -1367,6 +1527,8 @@ inline bool Streaming_Kmer_Hash_Table<k, mt_, T_, l>::insert_at_resize(const fla
         else
             ov_new->insert(x.first, x.second, ov_full);
 
+        // NB: The new overflow table can't grow while the workers insert into it. It is at least as large as the old
+        // one.
         if(ov_full)
         {
             std::cerr << "Overflow table of capacity " << ov_new->capacity() << " is full in a resize. Aborting.\n";
@@ -1390,6 +1552,21 @@ inline bool Streaming_Kmer_Hash_Table<k, mt_, T_, l>::add_ov_key(const uint16_t 
     const auto sz = (ov_sz += cp);
     cp = 0;
     return sz >= ov_th.load(std::memory_order_relaxed);
+}
+
+
+template <uint16_t k, bool mt_, typename T_, uint16_t l>
+inline auto Streaming_Kmer_Hash_Table<k, mt_, T_, l>::new_ov(const std::size_t n) const -> ov_t*
+{
+    try
+    {
+        return new ov_t(n, resize_worker_c);
+    }
+    catch(const std::bad_alloc&)
+    {
+        std::cerr << "Allocating an overflow table for " << n << " keys failed. Aborting.\n";
+        std::abort();
+    }
 }
 
 
@@ -1419,14 +1596,15 @@ inline void Streaming_Kmer_Hash_Table<k, mt_, T_, l>::set_ov_th()
 
 
 template <uint16_t k, bool mt_, typename T_, uint16_t l>
-void Streaming_Kmer_Hash_Table<k, mt_, T_, l>::try_grow_ov(const ov_t* const ov_seen, const bool full)
+void Streaming_Kmer_Hash_Table<k, mt_, T_, l>::try_grow_ov(const ov_t* const ov_seen, const bool full) noexcept
 {
     if constexpr(mt_)   table_lock.lock();
 
     if(ov == ov_seen && (full || ov_sz >= ov_th))
     {
         // Re-insert the keys into a table of twice the capacity, in parallel.
-        auto* ov_2 = new ov_t(ov->capacity() * 2 * ov_t::lf_default(), resize_worker_c);
+        // NB: This frees the old table, so lookups, which take no locks, must not overlap inserts.
+        auto* ov_2 = new_ov(ov->capacity() * 2 * ov_t::lf_default());
         std::vector<std::thread> W;
         W.reserve(resize_worker_c);
         for(uint64_t w = 0; w < resize_worker_c; ++w)
@@ -1453,7 +1631,7 @@ void Streaming_Kmer_Hash_Table<k, mt_, T_, l>::try_grow_ov(const ov_t* const ov_
 
 
 template <uint16_t k, bool mt_, typename T_, uint16_t l>
-void Streaming_Kmer_Hash_Table<k, mt_, T_, l>::try_resize()
+void Streaming_Kmer_Hash_Table<k, mt_, T_, l>::try_resize() noexcept
 {
     if constexpr(mt_)   table_lock.lock();
 
@@ -1497,7 +1675,7 @@ inline void Streaming_Kmer_Hash_Table<k, mt_, T_, l>::resize()
 
     cap_ *= 2;
     T_new = T;  // The resize-insertion helpers act on this.
-    ov_new = new ov_t(new_ov_size(), resize_worker_c);
+    ov_new = new_ov(new_ov_size());
     std::atomic<uint64_t> ov_new_c{0};  // Number of keys moved into the new overflow table.
 
     // In the first phase, the keys at their primary buckets `b` move to `2b` or `2b + 1`, without locks; the keys at
@@ -1735,15 +1913,33 @@ inline void Streaming_Kmer_Hash_Table<k, mt_, T_, l>::stream_lanes_all(const cha
     Stretch G[lane_group_c * lane_c];
     std::size_t G_c[lane_group_c];  // Number of stretches in each group.
     std::size_t g_c = 0;    // Number of groups gathered, the last one possibly partial.
+
+    // Whether `op` reaches `stream_lanes` as `open_group`'s parameter rather than as `flush`'s capture: iff it keeps
+    // state, as an insert's does, since a closure holding `op` keeps that state in memory.
+    // NB: Lookups keep the capture. Passing their `op` changes how GCC 11.5 allocates `find`'s registers, and the
+    // maps' negative lookups then take 2–3% more cycles.
+    constexpr bool pass_op = requires { Op_::keeps_state; };
+
+    // Streams the groups through `op`, if captured.
     const auto flush = [&]()
     {
-        stream_lanes<cont_, buckets_>(G, G_c, g_c, cap, pre_meta, pre_slot, op);
-        g_c = 0;
+        if constexpr(!pass_op)
+        {
+            stream_lanes<cont_, buckets_>(G, G_c, g_c, cap, pre_meta, pre_slot, op);
+            g_c = 0;
+        }
     };
-    const auto open_group = [&]()   // Makes the last group a fresh one, flushing the groups first if full.
+
+    // Makes the last group a fresh one, first streaming the groups through `op` if full; `o` is `op`.
+    const auto open_group = [&]([[maybe_unused]] const Op_& o)
     {
         if(g_c == lane_group_c)
-            flush();
+        {
+            if constexpr(pass_op)
+                stream_lanes<cont_, buckets_>(G, G_c, g_c, cap, pre_meta, pre_slot, o), g_c = 0;
+            else
+                flush();
+        }
         G_c[g_c++] = 0;
     };
 
@@ -1766,20 +1962,20 @@ inline void Streaming_Kmer_Hash_Table<k, mt_, T_, l>::stream_lanes_all(const cha
                         const auto p_c = G_c[g_c - 1];
                         std::copy(G + (g_c - 1) * lane_c, G + (g_c - 1) * lane_c + p_c, P);
                         g_c--;
-                        open_group();
+                        open_group(op);
                         for(std::size_t j = 0; j < lane_c; ++j)
                         {
                             const auto b = n * j / lane_c, b_e = n * (j + 1) / lane_c;
                             G[(g_c - 1) * lane_c + j] = {seq + s + b, b_e - b + (k - 1), q, s + b};
                         }
                         G_c[g_c - 1] = lane_c;
-                        open_group();
+                        open_group(op);
                         std::copy(P, P + p_c, G + (g_c - 1) * lane_c);
                         G_c[g_c - 1] = p_c;
                     }
                     else
                     {
-                        open_group();
+                        open_group(op);
                         for(std::size_t j = 0; j < lane_c; ++j)
                         {
                             const auto b = n * j / lane_c, b_e = n * (j + 1) / lane_c;
@@ -1791,7 +1987,7 @@ inline void Streaming_Kmer_Hash_Table<k, mt_, T_, l>::stream_lanes_all(const cha
                 else
                 {
                     if(g_c == 0 || G_c[g_c - 1] == lane_c)
-                        open_group();
+                        open_group(op);
                     G[(g_c - 1) * lane_c + G_c[g_c - 1]++] = {seq + s, e - s, q, s};
                 }
             }
@@ -1807,7 +2003,12 @@ inline void Streaming_Kmer_Hash_Table<k, mt_, T_, l>::stream_lanes_all(const cha
 
     const auto* const P = G + g_c * lane_c;
     if(g_c > 0)
-        flush();
+    {
+        if constexpr(pass_op)
+            stream_lanes<cont_, buckets_>(G, G_c, g_c, cap, pre_meta, pre_slot, op);
+        else
+            flush();
+    }
 
     for(std::size_t j = 0; j < p_c; ++j)
         stream_batched<buckets_>(P[j].t, P[j].len - (k - 1), P[j].q, P[j].base, cap, pre_meta, pre_slot, op);
@@ -2168,6 +2369,8 @@ template <bool write_, bool insert_>
 inline void Streaming_Kmer_Hash_Table<k, mt_, T_, l>::prefetch_slot(const Kmer_Desc& d, Sec_Cache& sc) const
 {
     const auto i = (insert_ ? bucket_of(d.h) : bucket_of(d));
+    // NB: Without the bucket's lock, an insert may read these checksums as others write them; they only steer
+    // prefetches, which a stale read misdirects at worst.
     const auto c_vec = load_cs(md(i));
     const auto cand = eq_mask(c_vec, splat_cs(d.c));
     if(!cand)
@@ -2214,7 +2417,7 @@ inline void Streaming_Kmer_Hash_Table<k, mt_, T_, l>::Lookup_Pre_Slot<write_>::o
 
 template <uint16_t k, bool mt_, typename T_, uint16_t l>
 template <typename F, typename V>
-bool Streaming_Kmer_Hash_Table<k, mt_, T_, l>::ov_update(const Kmer<k> key, const F& f, const V& val, bool& full)
+bool Streaming_Kmer_Hash_Table<k, mt_, T_, l>::ov_update(const Kmer<k> key, const F& f, const V& val, bool& full) noexcept
 {
     if constexpr(is_set_)
         return (void)f, (void)val, !ov->insert(key, Overflow_Set_Val(), full);
@@ -2224,302 +2427,264 @@ bool Streaming_Kmer_Hash_Table<k, mt_, T_, l>::ov_update(const Kmer<k> key, cons
 
 
 template <uint16_t k, bool mt_, typename T_, uint16_t l>
+void Streaming_Kmer_Hash_Table<k, mt_, T_, l>::abort_unregistered()
+{
+    std::cerr << "An insert with an unregistered token. Aborting.\n";
+    std::abort();
+}
+
+
+template <uint16_t k, bool mt_, typename T_, uint16_t l>
+template <bool orient_, typename F, typename V>
+inline Streaming_Kmer_Hash_Table<k, mt_, T_, l>::Insert_Op<orient_, F, V>::Insert_Op(Streaming_Kmer_Hash_Table& M, const F& f, const V& val, const Token& token)
+    : M(M)
+    , f(f)
+    , val(val)
+    , token(token)
+{
+    s.pending = M.checkpoint[token.id].unwrap();
+    const auto step = M.checkpoint_step.load(std::memory_order_relaxed);
+    s.due = (s.pending < step ? step - s.pending : 1);
+}
+
+
+template <uint16_t k, bool mt_, typename T_, uint16_t l>
+template <bool orient_, typename F, typename V>
+inline void Streaming_Kmer_Hash_Table<k, mt_, T_, l>::Insert_Op<orient_, F, V>::operator()(const Kmer_Desc& d, std::size_t, std::size_t) const requires (!orient_)
+{
+    while(!apply(d, false))
+        ;
+}
+
+
+template <uint16_t k, bool mt_, typename T_, uint16_t l>
+template <bool orient_, typename F, typename V>
+inline void Streaming_Kmer_Hash_Table<k, mt_, T_, l>::Insert_Op<orient_, F, V>::operator()(const Kmer_Desc& d, std::size_t, std::size_t, const bool fwd) const requires (orient_)
+{
+    while(!apply(d, fwd))
+        ;
+}
+
+
+template <uint16_t k, bool mt_, typename T_, uint16_t l>
+template <bool orient_, typename F, typename V>
+inline std::size_t Streaming_Kmer_Hash_Table<k, mt_, T_, l>::Insert_Op<orient_, F, V>::finish() const
+{
+    release();
+    if constexpr(mt_)   M.table_lock.unlock_shared(token.id);
+    M.checkpoint[token.id].unwrap() = s.pending + (s.ins_c - s.flushed);
+
+    return s.ins_c;
+}
+
+
+template <uint16_t k, bool mt_, typename T_, uint16_t l>
+template <bool orient_, typename F, typename V>
+inline void Streaming_Kmer_Hash_Table<k, mt_, T_, l>::Insert_Op<orient_, F, V>::release() const
+{
+    if(s.held == 1)
+        M.unlock(s.b);
+    else if(s.held == 3)
+        M.unlock_sorted(s.b, s.p, s.q);
+
+    s.held = 0;
+}
+
+
+template <uint16_t k, bool mt_, typename T_, uint16_t l>
+template <bool orient_, typename F, typename V>
+inline bool Streaming_Kmer_Hash_Table<k, mt_, T_, l>::Insert_Op<orient_, F, V>::flush_count() const
+{
+    const auto sz = (M.approx_sz += s.pending + (s.ins_c - s.flushed));
+    s.pending = 0, s.flushed = s.ins_c, s.due = s.ins_c + M.checkpoint_step.load(std::memory_order_relaxed);
+    return sz >= M.resize_th.load(std::memory_order_relaxed);
+}
+
+
+template <uint16_t k, bool mt_, typename T_, uint16_t l>
+template <bool orient_, typename F, typename V>
+inline void Streaming_Kmer_Hash_Table<k, mt_, T_, l>::Insert_Op<orient_, F, V>::resize_now() const
+{
+    release();
+    if constexpr(mt_)   M.table_lock.unlock_shared(token.id);
+    M.try_resize();
+    if constexpr(mt_)   M.table_lock.lock_shared(token.id);
+    s.in_run = false;
+}
+
+
+template <uint16_t k, bool mt_, typename T_, uint16_t l>
+template <bool orient_, typename F, typename V>
+inline void Streaming_Kmer_Hash_Table<k, mt_, T_, l>::Insert_Op<orient_, F, V>::grow_ov_now(const bool full) const
+{
+    const auto* const ov_seen = M.ov;
+    release();
+    if constexpr(mt_)   M.table_lock.unlock_shared(token.id);
+    M.try_grow_ov(ov_seen, full);
+    if constexpr(mt_)   M.table_lock.lock_shared(token.id);
+    s.in_run = false;
+}
+
+
+template <uint16_t k, bool mt_, typename T_, uint16_t l>
+template <bool orient_, typename F, typename V>
+inline void Streaming_Kmer_Hash_Table<k, mt_, T_, l>::Insert_Op<orient_, F, V>::inserted() const
+{
+    if(KACHE_HASH_UNLIKELY(++s.ins_c == s.due) && flush_count())
+        resize_now();
+}
+
+
+template <uint16_t k, bool mt_, typename T_, uint16_t l>
+template <bool orient_, typename F, typename V>
+template <typename... X>
+inline auto Streaming_Kmer_Hash_Table<k, mt_, T_, l>::Insert_Op<orient_, F, V>::f_(const X... x) const noexcept
+{
+    return f(x...);
+}
+
+
+template <uint16_t k, bool mt_, typename T_, uint16_t l>
+template <bool orient_, typename F, typename V>
+inline void Streaming_Kmer_Hash_Table<k, mt_, T_, l>::Insert_Op<orient_, F, V>::place(const Kmer_Desc& d, const bool fwd, const std::size_t i, const std::size_t j) const
+{
+    if constexpr(orient_)
+        M.place_at(flat_t(d.key, f_(val, fwd)), d.c, i, j);
+    else if constexpr(is_set_)
+        (void)fwd, M.place_at(d.key, d.c, i, j);
+    else
+        (void)fwd, M.place_at(flat_t(d.key, val), d.c, i, j);
+}
+
+
+template <uint16_t k, bool mt_, typename T_, uint16_t l>
+template <bool orient_, typename F, typename V>
+inline void Streaming_Kmer_Hash_Table<k, mt_, T_, l>::Insert_Op<orient_, F, V>::found(const bool fwd, const std::size_t i, const std::size_t j) const
+{
+    if constexpr(orient_)
+        M.T.set_val(i, j, f_(M.T.val(i, j), fwd));
+    else if constexpr(is_map_)
+        (void)fwd, M.T.set_val(i, j, f_(M.T.val(i, j)));
+    else
+        (void)fwd, (void)i, (void)j;
+}
+
+
+template <uint16_t k, bool mt_, typename T_, uint16_t l>
+template <bool orient_, typename F, typename V>
+inline bool Streaming_Kmer_Hash_Table<k, mt_, T_, l>::Insert_Op<orient_, F, V>::apply_overflow(const Kmer_Desc& d, const bool fwd) const
+{
+    bool full;
+    bool absent;
+    if constexpr(orient_)
+    {
+        // NB: The update's closure, which goes out of line, holds `f` itself, not this operation.
+        const F& g = f;
+        absent = M.ov_update(d.key, [&g, fwd](const mapped_t v){ return g(v, fwd); }, f_(val, fwd), full);
+    }
+    else
+        (void)fwd, absent = M.ov_update(d.key, f, val, full);
+
+    if(KACHE_HASH_UNLIKELY(full))
+        return grow_ov_now(true), false;
+
+    if(absent)
+    {
+        inserted();
+        if(M.add_ov_key(token.id))
+            grow_ov_now(false);
+    }
+
+    return true;
+}
+
+
+template <uint16_t k, bool mt_, typename T_, uint16_t l>
+template <bool orient_, typename F, typename V>
+inline bool Streaming_Kmer_Hash_Table<k, mt_, T_, l>::Insert_Op<orient_, F, V>::apply(const Kmer_Desc& d, const bool fwd) const
+{
+    if(!s.in_run || d.h != s.run_h)
+    {
+        release();
+        if constexpr(mt_)
+            if(KACHE_HASH_UNLIKELY(M.table_lock.writer_pending()))  // Yield to a resize, holding no bucket locks.
+                M.table_lock.unlock_shared(token.id), M.table_lock.lock_shared(token.id);
+
+        s.in_run = true, s.run_h = d.h, s.spilled = false;
+        s.b = M.bucket_of(d.h);
+    }
+
+    if(!s.spilled)
+    {
+        if(s.held == 0)
+            M.lock(s.b), s.held = 1, s.cs_b = load_cs(M.md(s.b));
+
+        uint32_t e;
+        if(const auto j = M.probe(d.key, d.c, s.b, s.cs_b, e); j < B)
+            return found(fwd, s.b, j), true;
+
+        if(e < B)
+        {
+            place(d, fwd, s.b, e);
+            s.cs_b = set_cs(s.cs_b, e, d.c);
+
+            // A run's insertions fill its bucket's lines in order, and the slot prefetches predict the run's first
+            // only: placing a key at a line's first slot prefetches the next line.
+            M.T.prefetch_frontier(s.b, e);
+
+            return inserted(), true;
+        }
+
+        // The spill is marked before placing beyond, so a lookup finding no mark precedes the placements.
+        mark_spill(M.md(s.b), d.h);
+        M.unlock(s.b), s.held = 0;
+        std::tie(s.p, s.q) = M.secondaries(d.h);
+        s.spilled = true;
+    }
+
+    if(s.held == 0)
+        M.lock_sorted(s.b, s.p, s.q), s.held = 3;
+
+    uint32_t e_b, e_p, e_q;
+    if(const auto j = M.probe(d.key, d.c, s.b, e_b); j < B)
+        return found(fwd, s.b, j), true;
+    if(const auto j = M.probe(d.key, d.c, s.p, e_p); j < B)
+        return found(fwd, s.p, j), true;
+    if(const auto j = M.probe(d.key, d.c, s.q, e_q); j < B)
+        return found(fwd, s.q, j), true;
+
+    if(e_p < e_q)
+        return place(d, fwd, s.p, e_p), inserted(), true;
+    if(e_q < B)
+        return place(d, fwd, s.q, e_q), inserted(), true;
+
+    release();
+    return apply_overflow(d, fwd);
+}
+
+
+template <uint16_t k, bool mt_, typename T_, uint16_t l>
 template <bool orient_, typename F, typename V>
 __attribute__((flatten)) inline std::size_t Streaming_Kmer_Hash_Table<k, mt_, T_, l>::insert_or_update(const char* const* const seqs, const std::size_t* const lens, const std::size_t c, const F& f, const V& val, const Token& token)
 {
     static_assert(!orient_ || is_map_, "Orientations go into the values.");
 
-    // The current minimizer run, its primary bucket `b` and secondary buckets `p` and `q`, and the buckets this
-    // thread holds locked for it: none (0), `b` (1), or all three (3). Once `b` is found full, the run's remaining
-    // k-mers go through all three.
-    uint64_t run_h = 0;
-    bool in_run = false;
-    bool spilled = false;
-    std::size_t b = 0, p = 0, q = 0;
-    int held = 0;
-    cs_vec cs_b;    // The checksums of `b` while this thread holds it alone, kept in registers. Otherwise a single
-                    // checksum's store followed by the next probe's load of all of them may block store forwarding.
+    if(KACHE_HASH_UNLIKELY(token.id >= max_user))
+        abort_unregistered();
 
-    const auto release = [&]()
-    {
-        if(held == 1)
-            unlock(b);
-        else if(held == 3)
-            unlock_sorted(b, p, q);
+    Insert_Op<orient_, F, V> op(*this, f, val, token);
+    if constexpr(mt_)   table_lock.lock_shared(token.id);
 
-        held = 0;
-    };
+    // A call's stretches go through one pipeline of the batch describer; once the slot prefetches cover their
+    // insertions, it gains build performance. In the lanes, a lane's last minimizer run in a chunk continues into the
+    // next chunk's k-mers of the lane, so that chunk boundaries don't split runs, and their locks.
+    Sec_Cache sc_slot;
+    stream<use_lanes, true, false>(seqs, lens, c, cap_,
+        [&](const Kmer_Desc& d){ prefetch_meta<true>(d); },
+        [&](const auto& make){ prefetch_slot<true>(make(), sc_slot); },
+        op);
 
-    std::size_t ins_c = 0;  // Number of k-mers inserted.
-
-    // The user's count of keys not yet flushed into `approx_sz` is `pending + (ins_c - flushed)`: `pending` from its
-    // earlier updates, the rest from this one. It is flushed, and a resize checked for, once `ins_c` reaches `due`.
-    std::size_t pending = checkpoint[token.id].unwrap(), flushed = 0;
-    const auto step = checkpoint_step.load(std::memory_order_relaxed);
-    std::size_t due = (pending < step ? step - pending : 1);
-
-    // Flushes the user's count. Returns whether the table is due for a resize.
-    const auto flush_count = [&]() -> bool
-    {
-        const auto sz = (approx_sz += pending + (ins_c - flushed));
-        pending = 0, flushed = ins_c, due = ins_c + checkpoint_step.load(std::memory_order_relaxed);
-        return sz >= resize_th.load(std::memory_order_relaxed);
-    };
-
-    // Resizes the table, iff it is due.
-    const auto resize_now = [&]()
-    {
-        release();
-        if constexpr(mt_)   table_lock.unlock_shared(token.id);
-        try_resize();
-        if constexpr(mt_)   table_lock.lock_shared(token.id);
-        in_run = false;
-    };
-
-    // Grows the overflow table, as `try_grow_ov(ov, full)` does.
-    const auto grow_ov_now = [&](const bool full)
-    {
-        const auto* const ov_seen = ov;
-        release();
-        if constexpr(mt_)   table_lock.unlock_shared(token.id);
-        try_grow_ov(ov_seen, full);
-        if constexpr(mt_)   table_lock.lock_shared(token.id);
-        in_run = false;
-    };
-
-    // Accounts for a k-mer inserted, resizing the table if it is due.
-    const auto inserted = [&]()
-    {
-        if(KACHE_HASH_UNLIKELY(++ins_c == due) && flush_count())
-            resize_now();
-    };
-
-    // An update's lambdas, as the canonical ones but with the k-mer's orientation `fwd` iff `orient_`, which the
-    // values are computed from: each branch has its own, as the canonical ones call `f(v)`.
-    if constexpr(orient_)
-    {
-        const auto place_o = [&](const Kmer_Desc& d, const bool fwd, const std::size_t i, const std::size_t j)
-        {
-            place_at(flat_t(d.key, f(val, fwd)), d.c, i, j);
-        };
-
-        const auto found_o = [&](const bool fwd, const std::size_t i, const std::size_t j)
-        {
-            T.set_val(i, j, f(T.val(i, j), fwd));
-        };
-
-        const auto apply_overflow_o = [&](const Kmer_Desc& d, const bool fwd) -> bool
-        {
-            bool full;
-            const auto absent = ov_update(d.key, [&](const mapped_t v){ return f(v, fwd); }, f(val, fwd), full);
-            if(KACHE_HASH_UNLIKELY(full))
-                return grow_ov_now(true), false;
-
-            if(absent)
-            {
-                inserted();
-                if(add_ov_key(token.id))
-                    grow_ov_now(false);
-            }
-
-            return true;
-        };
-
-        const auto apply_o = [&](const Kmer_Desc& d, const bool fwd) -> bool
-        {
-            if(!in_run || d.h != run_h)
-            {
-                release();
-                if constexpr(mt_)
-                    if(KACHE_HASH_UNLIKELY(table_lock.writer_pending()))  // Yield to a resize, holding no bucket locks.
-                        table_lock.unlock_shared(token.id), table_lock.lock_shared(token.id);
-
-                in_run = true, run_h = d.h, spilled = false;
-                b = bucket_of(d.h);
-            }
-
-            if(!spilled)
-            {
-                if(held == 0)
-                    lock(b), held = 1, cs_b = load_cs(md(b));
-
-                uint32_t e;
-                if(const auto j = probe(d.key, d.c, b, cs_b, e); j < B)
-                    return found_o(fwd, b, j), true;
-
-                if(e < B)
-                {
-                    place_o(d, fwd, b, e);
-                    cs_b = set_cs(cs_b, e, d.c);
-                    T.prefetch_frontier(b, e);
-                    return inserted(), true;
-                }
-
-                mark_spill(md(b), d.h);
-                unlock(b), held = 0;
-                std::tie(p, q) = secondaries(d.h);
-                spilled = true;
-            }
-
-            if(held == 0)
-                lock_sorted(b, p, q), held = 3;
-
-            uint32_t e_b, e_p, e_q;
-            if(const auto j = probe(d.key, d.c, b, e_b); j < B)
-                return found_o(fwd, b, j), true;
-            if(const auto j = probe(d.key, d.c, p, e_p); j < B)
-                return found_o(fwd, p, j), true;
-            if(const auto j = probe(d.key, d.c, q, e_q); j < B)
-                return found_o(fwd, q, j), true;
-
-            if(e_p < e_q)
-                return place_o(d, fwd, p, e_p), inserted(), true;
-            if(e_q < B)
-                return place_o(d, fwd, q, e_q), inserted(), true;
-
-            release();
-            return apply_overflow_o(d, fwd);
-        };
-
-        if constexpr(mt_)   table_lock.lock_shared(token.id);
-
-        // A call's stretches go through one pipeline of the batch describer; once the slot prefetches cover their
-        // insertions, it gains build performance. In the lanes, a lane's last minimizer run in a chunk continues into the
-        // next chunk's k-mers of the lane, so that chunk boundaries don't split runs, and their locks.
-        Sec_Cache sc_slot;
-        stream<use_lanes, true, false>(seqs, lens, c, cap_,
-            [&](const Kmer_Desc& d){ prefetch_meta<true>(d); },
-            [&](const auto& make){ prefetch_slot<true>(make(), sc_slot); },
-            [&](const Kmer_Desc& d, std::size_t, std::size_t, const bool fwd)
-            {
-                while(!apply_o(d, fwd))
-                    ;
-            });
-    }
-    else
-    {
-        // Places the k-mer `d` into the `i`'th bucket at slot `j`.
-        const auto place = [&](const Kmer_Desc& d, const std::size_t i, const std::size_t j)
-        {
-            if constexpr(is_set_)
-                place_at(d.key, d.c, i, j);
-            else
-                place_at(flat_t(d.key, val), d.c, i, j);
-        };
-
-        // Applies the update to the value of the present k-mer at the `i`'th bucket's slot `j`.
-        const auto found = [&](const std::size_t i, const std::size_t j)
-        {
-            if constexpr(is_map_)
-                T.set_val(i, j, f(T.val(i, j)));
-            else
-                (void)i, (void)j;
-        };
-
-        // Applies the overflow table's update with the k-mer `d`, holding no lock. Returns `false` iff it found the
-        // overflow table full, having grown it instead; the update is to be retried then.
-        const auto apply_overflow = [&](const Kmer_Desc& d) -> bool
-        {
-            bool full;
-            const auto absent = ov_update(d.key, f, val, full);
-            if(KACHE_HASH_UNLIKELY(full))
-                return grow_ov_now(true), false;
-
-            if(absent)
-            {
-                inserted();
-                if(add_ov_key(token.id))
-                    grow_ov_now(false);
-            }
-
-            return true;
-        };
-
-        // Applies the update with the k-mer `d`. Returns `false` iff it found the overflow table full, having grown it
-        // instead; the update is to be retried then.
-        const auto apply = [&](const Kmer_Desc& d) -> bool
-        {
-            if(!in_run || d.h != run_h)
-            {
-                release();
-                if constexpr(mt_)
-                    if(KACHE_HASH_UNLIKELY(table_lock.writer_pending()))  // Yield to a resize, holding no bucket locks.
-                        table_lock.unlock_shared(token.id), table_lock.lock_shared(token.id);
-
-                in_run = true, run_h = d.h, spilled = false;
-                b = bucket_of(d.h);
-            }
-
-            if(!spilled)
-            {
-                if(held == 0)
-                    lock(b), held = 1, cs_b = load_cs(md(b));
-
-                uint32_t e;
-                if(const auto j = probe(d.key, d.c, b, cs_b, e); j < B)
-                    return found(b, j), true;
-
-                if(e < B)
-                {
-                    place(d, b, e);
-                    cs_b = set_cs(cs_b, e, d.c);
-
-                    // A run's insertions fill its bucket's lines in order, and the slot prefetches predict the run's
-                    // first only: placing a key at a line's first slot prefetches the next line.
-                    T.prefetch_frontier(b, e);
-
-                    return inserted(), true;
-                }
-
-                // The spill is marked before placing beyond, so a lookup finding no mark precedes the placements.
-                mark_spill(md(b), d.h);
-                unlock(b), held = 0;
-                std::tie(p, q) = secondaries(d.h);
-                spilled = true;
-            }
-
-            if(held == 0)
-                lock_sorted(b, p, q), held = 3;
-
-            uint32_t e_b, e_p, e_q;
-            if(const auto j = probe(d.key, d.c, b, e_b); j < B)
-                return found(b, j), true;
-            if(const auto j = probe(d.key, d.c, p, e_p); j < B)
-                return found(p, j), true;
-            if(const auto j = probe(d.key, d.c, q, e_q); j < B)
-                return found(q, j), true;
-
-            if(e_p < e_q)
-                return place(d, p, e_p), inserted(), true;
-            if(e_q < B)
-                return place(d, q, e_q), inserted(), true;
-
-            release();
-            return apply_overflow(d);
-        };
-
-        if constexpr(mt_)   table_lock.lock_shared(token.id);
-
-        // A call's stretches go through one pipeline of the batch describer; once the slot prefetches cover their
-        // insertions, it gains build performance. In the lanes, a lane's last minimizer run in a chunk continues into the
-        // next chunk's k-mers of the lane, so that chunk boundaries don't split runs, and their locks.
-        Sec_Cache sc_slot;
-        stream<use_lanes, true, false>(seqs, lens, c, cap_,
-            [&](const Kmer_Desc& d){ prefetch_meta<true>(d); },
-            [&](const auto& make){ prefetch_slot<true>(make(), sc_slot); },
-            [&](const Kmer_Desc& d, std::size_t, std::size_t)
-            {
-                while(!apply(d))
-                    ;
-            });
-
-    }
-
-    release();
-    if constexpr(mt_)   table_lock.unlock_shared(token.id);
-    checkpoint[token.id].unwrap() = pending + (ins_c - flushed);
-
-    return ins_c;
+    return op.finish();
 }
 
 
@@ -2731,6 +2896,20 @@ inline void Streaming_Kmer_Hash_Table<k, mt_, T_, l>::for_each(const F& f, const
             f(key);
         else
             f(key, val);
+}
+
+
+template <uint16_t k, bool mt_, typename T_, uint16_t l>
+inline auto Streaming_Kmer_Hash_Table<k, mt_, T_, l>::register_user() -> Token
+{
+    const uint16_t id = registered_thread_count++;
+    if(id >= max_user)
+    {
+        std::cerr << "Registering " << id + 1 << " users exceeds the most supported, " << max_user << ". Aborting.\n";
+        std::abort();
+    }
+
+    return Token(id);
 }
 
 
