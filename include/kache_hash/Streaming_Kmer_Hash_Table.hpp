@@ -631,6 +631,9 @@ private:
     {
     public:
 
+        // Marks the operation as keeping state, which `stream_lanes_all` then passes rather than captures.
+        static constexpr bool keeps_state = true;
+
         // Constructs the operation of the user with token `token` updating the
         // table `M` with `f` and `val`, as `insert_or_update` does.
         Insert_Op(Streaming_Kmer_Hash_Table& M, const F& f, const V& val, const Token& token);
@@ -1911,12 +1914,32 @@ inline void Streaming_Kmer_Hash_Table<k, mt_, T_, l>::stream_lanes_all(const cha
     std::size_t G_c[lane_group_c];  // Number of stretches in each group.
     std::size_t g_c = 0;    // Number of groups gathered, the last one possibly partial.
 
-    // Makes the last group a fresh one, first streaming the groups through `o`, i.e. `op`, if full.
-    // NB: It takes `op` rather than capturing it, as a closure holding `op` keeps the operation's state in memory.
-    const auto open_group = [&](const Op_& o)
+    // Whether `op` reaches `stream_lanes` as `open_group`'s parameter rather than as `flush`'s capture: iff it keeps
+    // state, as an insert's does, since a closure holding `op` keeps that state in memory.
+    // NB: Lookups keep the capture. Passing their `op` changes how GCC 11.5 allocates `find`'s registers, and the
+    // maps' negative lookups then take 2–3% more cycles.
+    constexpr bool pass_op = requires { Op_::keeps_state; };
+
+    // Streams the groups through `op`, if captured.
+    const auto flush = [&]()
+    {
+        if constexpr(!pass_op)
+        {
+            stream_lanes<cont_, buckets_>(G, G_c, g_c, cap, pre_meta, pre_slot, op);
+            g_c = 0;
+        }
+    };
+
+    // Makes the last group a fresh one, first streaming the groups through `op` if full; `o` is `op`.
+    const auto open_group = [&]([[maybe_unused]] const Op_& o)
     {
         if(g_c == lane_group_c)
-            stream_lanes<cont_, buckets_>(G, G_c, g_c, cap, pre_meta, pre_slot, o), g_c = 0;
+        {
+            if constexpr(pass_op)
+                stream_lanes<cont_, buckets_>(G, G_c, g_c, cap, pre_meta, pre_slot, o), g_c = 0;
+            else
+                flush();
+        }
         G_c[g_c++] = 0;
     };
 
@@ -1980,7 +2003,12 @@ inline void Streaming_Kmer_Hash_Table<k, mt_, T_, l>::stream_lanes_all(const cha
 
     const auto* const P = G + g_c * lane_c;
     if(g_c > 0)
-        stream_lanes<cont_, buckets_>(G, G_c, g_c, cap, pre_meta, pre_slot, op);
+    {
+        if constexpr(pass_op)
+            stream_lanes<cont_, buckets_>(G, G_c, g_c, cap, pre_meta, pre_slot, op);
+        else
+            flush();
+    }
 
     for(std::size_t j = 0; j < p_c; ++j)
         stream_batched<buckets_>(P[j].t, P[j].len - (k - 1), P[j].q, P[j].base, cap, pre_meta, pre_slot, op);
