@@ -4,6 +4,9 @@
 
 
 
+#include "config.hpp"
+
+
 // The SIMD intrinsics of the target architecture: AVX2 on x86-64, and NEON
 // (Advanced SIMD), which every AArch64 core has, on AArch64.
 #if defined(__x86_64__) || defined(_M_X64)
@@ -19,6 +22,7 @@
 
 namespace kache_hash
 {
+KACHE_HASH_ABI_BEGIN
 
 // Hints the core that the thread is spinning on a wait, e.g. for a lock.
 inline void cpu_relax()
@@ -31,6 +35,7 @@ inline void cpu_relax()
 #endif
 }
 
+KACHE_HASH_ABI_END
 }
 
 

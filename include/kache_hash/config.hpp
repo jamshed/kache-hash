@@ -5,10 +5,11 @@
 
 
 // What the headers take from the compiler, with their defaults: they build with
-// C++20 and AVX2 alone, e.g. with `-std=c++20 -mavx2`, and no definitions.
+// C++20 alone, plus AVX2 on x86-64, e.g. with `-std=c++20 -mavx2`, and no
+// definitions.
 
 
-#ifndef __AVX2__
+#if (defined(__x86_64__) || defined(_M_X64)) && !defined(__AVX2__)
 #error "kache-hash needs AVX2: compile with -mavx2, -march=x86-64-v3, or -march=native on a CPU with AVX2."
 #endif
 
@@ -25,16 +26,21 @@
 
 
 // The inline namespace of the headers' code, which tells apart the builds for
-// different ISAs: `avx512` with AVX-512, where the tables take other code
-// paths, and `avx2` otherwise. Units built for each define distinct tables, so
-// that a program can link both, as the compiled libraries' dispatching builds
-// do, and a table can't pass between them.
+// different ISAs: on x86-64, `avx512` with AVX-512, where the tables take other
+// code paths, and `avx2` otherwise; and `neon` on AArch64. Units built for each
+// define distinct tables, so that a program can link both, as the compiled
+// libraries' dispatching builds do, and a table can't pass between them.
 #if defined(__AVX512F__)
 #define KACHE_HASH_ABI avx512
 #define KACHE_HASH_ABI_NAME "avx512"
-#else
+#elif defined(__x86_64__) || defined(_M_X64)
 #define KACHE_HASH_ABI avx2
 #define KACHE_HASH_ABI_NAME "avx2"
+#elif defined(__aarch64__) || defined(_M_ARM64)
+#define KACHE_HASH_ABI neon
+#define KACHE_HASH_ABI_NAME "neon"
+#else
+#error "kache-hash supports x86-64 (with AVX2) and AArch64 (with NEON) only."
 #endif
 #define KACHE_HASH_ABI_BEGIN inline namespace KACHE_HASH_ABI {
 #define KACHE_HASH_ABI_END }

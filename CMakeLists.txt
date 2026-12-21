@@ -96,6 +96,13 @@ else()
     set(KACHE_HASH_X86 FALSE)
 endif()
 
+# Whether it targets AArch64 instead, as builds on Apple silicon do by default.
+if(NOT KACHE_HASH_X86 AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64|ARM64)$")
+    set(KACHE_HASH_AARCH64 TRUE)
+else()
+    set(KACHE_HASH_AARCH64 FALSE)
+endif()
+
 # The ISA flags of `KACHE_HASH_ARCH`. Under Rosetta, which can't run the native CPU's code, `native` targets Haswell's
 # AVX2. AArch64 compilers take the native CPU as `-mcpu`: not all of them take it as `-march`. x86-64-v4's generic
 # tuning leaves GCC free to vectorize loops with 512-bit vectors; its builds prefer 256-bit ones, as GCC's tunings for
@@ -104,7 +111,7 @@ set(ARCH_FLAGS_V4 -march=x86-64-v4 -mprefer-vector-width=256)
 if(KACHE_HASH_ARCH STREQUAL "native")
     if(APPLE AND CMAKE_OSX_ARCHITECTURES STREQUAL "x86_64" AND CMAKE_HOST_SYSTEM_PROCESSOR STREQUAL "arm64")
         set(ARCH_FLAGS -march=haswell)
-    elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|arm64|ARM64")
+    elseif(KACHE_HASH_AARCH64)
         set(ARCH_FLAGS -mcpu=native)
     else()
         set(ARCH_FLAGS -march=native)
@@ -122,14 +129,22 @@ else()
     message(FATAL_ERROR "KACHE_HASH_ARCH is ${KACHE_HASH_ARCH}, not one of native, x86-64-v3, x86-64-v4, dispatch, and none.")
 endif()
 
-if(NOT KACHE_HASH_X86 AND NOT KACHE_HASH_ARCH STREQUAL "none")
+# Off x86-64, the compiled targets build for AArch64, with `native` or `none` for now, and for other CPUs with `none`.
+if(NOT KACHE_HASH_X86 AND NOT KACHE_HASH_ARCH STREQUAL "none"
+   AND NOT (KACHE_HASH_AARCH64 AND KACHE_HASH_ARCH STREQUAL "native"))
     if(KACHE_HASH_TOP_LEVEL)
         set(KACHE_HASH_ARCH_CHECK FATAL_ERROR)
     else()
         set(KACHE_HASH_ARCH_CHECK WARNING)
     endif()
-    message(${KACHE_HASH_ARCH_CHECK} "kache-hash's compiled targets need an x86-64 CPU with AVX2 for now, and this build "
-            "targets ${CMAKE_SYSTEM_PROCESSOR}; with KACHE_HASH_ARCH none, they take the toolchain's flags alone.")
+    if(KACHE_HASH_AARCH64)
+        message(${KACHE_HASH_ARCH_CHECK} "On AArch64, KACHE_HASH_ARCH is native or none for now, and this build sets "
+                "${KACHE_HASH_ARCH}.")
+    else()
+        message(${KACHE_HASH_ARCH_CHECK} "kache-hash's compiled targets need an x86-64 CPU with AVX2, or an AArch64 "
+                "CPU, for now, and this build targets ${CMAKE_SYSTEM_PROCESSOR}; with KACHE_HASH_ARCH none, they take "
+                "the toolchain's flags alone.")
+    endif()
 endif()
 
 # Keep branches from crossing or ending on 32-byte boundaries: Skylake-derived cores (such as Cascade Lake) can't serve
