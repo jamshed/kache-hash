@@ -15,11 +15,13 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <csignal>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
 #include <limits>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -204,6 +206,31 @@ static void write(const std::string& path, const std::string& text)
 }
 
 
+// A thread that writes the text `text` into a pipe that it makes at `path`. It is joined, and the pipe removed, as it
+// is destroyed: also as a reader of the pipe throws, whose closing of the pipe fails the writes left, as SIGPIPE is
+// ignored.
+struct Pipe_Writer
+{
+    const std::string path;
+    std::thread w;
+
+    Pipe_Writer(const std::string& path, const std::string& text): path(path)
+    {
+        unlink(path.c_str());
+        if(mkfifo(path.c_str(), 0600) != 0)
+            throw std::runtime_error("cannot make the pipe " + path);
+
+        w = std::thread([this, &text](){ write(this->path, text); });
+    }
+
+    ~Pipe_Writer()
+    {
+        w.join();
+        unlink(path.c_str());
+    }
+};
+
+
 // Returns the sequences that a reader of `path` gives `thread_c` workers in units of `chunk_bytes` bytes, sorted.
 // Clears `ok` if a batch is empty or larger than 1024, or if a worker is not done once.
 static std::vector<std::string> read_all(const std::string& path, const std::size_t thread_c, const std::size_t chunk_bytes, bool& ok)
@@ -233,46 +260,30 @@ static std::vector<std::string> read_all(const std::string& path, const std::siz
 // Returns what `read_all` does for the text `text` written by another thread into a pipe at `path`.
 static std::vector<std::string> read_pipe(const std::string& path, const std::string& text, const std::size_t thread_c, const std::size_t chunk_bytes, bool& ok)
 {
-    unlink(path.c_str());
-    if(mkfifo(path.c_str(), 0600) != 0)
-        throw std::runtime_error("cannot make the pipe " + path);
-
-    std::thread w([&](){ write(path, text); });
-    auto S = read_all(path, thread_c, chunk_bytes, ok);
-    w.join();
-    unlink(path.c_str());
-    return S;
+    const Pipe_Writer w(path, text);
+    return read_all(path, thread_c, chunk_bytes, ok);
 }
 
 
 // Returns whether reading the text `text` from a file at `path`, or from a pipe there iff `pipe`, fails.
 static bool fails(const std::string& path, const std::string& text, const bool pipe = false)
 {
+    std::optional<Pipe_Writer> w;
     if(!pipe)
         write(path, text);
     else
-    {
-        unlink(path.c_str());
-        mkfifo(path.c_str(), 0600);
-    }
+        w.emplace(path, text);
 
-    std::thread w;
-    if(pipe)    // The text fits in the pipe, so that the writer finishes even if the reader stops early.
-        w = std::thread([&](){ write(path, text); });
-
-    bool failed = false;
     try
     {
         Fastx_Reader(path, 64).read(3, [](std::size_t, const char* const*, const std::size_t*, std::size_t){});
     }
     catch(const std::runtime_error&)
     {
-        failed = true;
+        return true;
     }
 
-    if(pipe)
-        w.join();
-    return failed;
+    return false;
 }
 
 
@@ -490,10 +501,8 @@ static std::size_t check_counter(const std::string& dir, const std::size_t T)
             found = K.count(reads);
         else
         {
-            unlink((reads + ".pipe").c_str()), mkfifo((reads + ".pipe").c_str(), 0600);
-            std::thread w([&](){ write(reads + ".pipe", reads_text); });
+            const Pipe_Writer w(reads + ".pipe", reads_text);
             found = K.count(reads + ".pipe");
-            w.join();
         }
 
         K.prime(segments);  // Again: the counts stay.
@@ -600,6 +609,7 @@ static int count_inputs(const std::string& segments, const std::string& reads, c
 
 int main(const int argc, char* argv[])
 {
+    std::signal(SIGPIPE, SIG_IGN);  // A pipe's writer fails, rather than ends the program, if its reader stops early.
     const std::string mode = (argc > 1 ? argv[1] : "");
     try
     {
