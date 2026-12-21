@@ -4,6 +4,10 @@ Notable changes to *k*ache-hash, by release.
 
 ## Unreleased
 
+### Added
+
+- Continuous integration under TSan: the quick tests, with Clang 18.
+
 ### Fixed
 
 - The counter aborted on load factors outside (0, 1], and on sizes beyond its table's most buckets: it now throws `std::invalid_argument` on them, as on its other arguments.
