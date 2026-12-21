@@ -32,9 +32,11 @@ endif()
 
 set(data ${PROJECT_SOURCE_DIR}/test/data)
 
-# The inputs, decompressed into the build directory.
+# The inputs, decompressed into the build directory, and the reads with blank lines before, between, and after their
+# records, which the examples skip.
 add_test(NAME examples.inputs WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
-         COMMAND sh -c "gzip -dc '${data}/ecoli.fa.gz' > ecoli.fa && gzip -dc '${data}/reads.fq.gz' > reads.fq")
+         COMMAND sh -c "gzip -dc '${data}/ecoli.fa.gz' > ecoli.fa && gzip -dc '${data}/reads.fq.gz' > reads.fq \
+&& awk 'NR == 1 { print \"\" } { print } NR % 4 == 0 { print \"\" }' reads.fq > reads-blank.fq")
 set_tests_properties(examples.inputs PROPERTIES FIXTURES_SETUP examples LABELS "quick;examples")
 
 # Adds the test `examples.<name>`, which runs the shell command `cmd` in the build directory, on 4 threads at most, and
@@ -50,9 +52,11 @@ kache_hash_example_test(count_kmers.reads count_kmers.reads.txt "$<TARGET_FILE:c
 kache_hash_example_test(count_kmers.edge-cases count_kmers.edge-cases.txt "$<TARGET_FILE:count_kmers> '${data}/edge-cases.fa' 4")
 kache_hash_example_test(filter_reads filter_reads.names "$<TARGET_FILE:filter_reads> ecoli.fa reads.fq 0.5 4 | sed -n 's/^>//p'")
 kache_hash_example_test(strand_membership strand_membership.tsv "$<TARGET_FILE:strand_membership> ecoli.fa reads.fq 4")
+kache_hash_example_test(strand_membership.blank strand_membership.tsv "$<TARGET_FILE:strand_membership> ecoli.fa reads-blank.fq 4")
 if(TARGET count_in_set)
     kache_hash_example_test(count_in_set count_in_set.txt "$<TARGET_FILE:count_in_set> ecoli.fa reads.fq 4")
 endif()
 if(TARGET strand_membership_c)
     kache_hash_example_test(strand_membership_c strand_membership.tsv "$<TARGET_FILE:strand_membership_c> ecoli.fa reads.fq")
+    kache_hash_example_test(strand_membership_c.blank strand_membership.tsv "$<TARGET_FILE:strand_membership_c> ecoli.fa reads-blank.fq")
 endif()

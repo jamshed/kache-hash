@@ -14,6 +14,7 @@ Notable changes to *k*ache-hash, by release.
 - The counter's `histogram(SIZE_MAX)` wrote out of bounds: it now throws `std::invalid_argument`.
 - Overlapping histograms added to the counter's timings unsynchronized, a data race in C++: they now add atomically.
 - The FASTX reader rejected blank lines before a file's first record, and between and after FASTQ records: it now skips them.
+- The examples, in C++, C, and Rust, misread FASTQ files with blank lines before, between, or after their records: they now skip blank lines outside records, as the counter's reader does.
 
 ## 0.8.1 (2026-12-18)
 

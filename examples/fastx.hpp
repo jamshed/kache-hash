@@ -30,8 +30,9 @@ struct Record
 
 
 // Returns the records of the uncompressed FASTA or FASTQ file at `path`. The
-// first character sets the format: '>' for FASTA, '@' for FASTQ, whose records
-// have four lines each.
+// first character after any blank lines sets the format: '>' for FASTA, '@' for
+// FASTQ, whose records have four lines each. Blank lines outside records are
+// skipped.
 inline std::vector<Record> read_fastx(const std::string& path)
 {
     std::ifstream in(path);
@@ -49,9 +50,14 @@ inline std::vector<Record> read_fastx(const std::string& path)
 
     std::vector<Record> recs;
     std::string line;
+    while(in.peek() == '\n' || in.peek() == '\r')   // Blank lines before the first record.
+        in.get();
     if(in.peek() == '@')
         while(next(line))
         {
+            if(line.empty())    // A blank line between records, or after them.
+                continue;
+
             recs.push_back({line.substr(1), ""});
             if(!next(recs.back().seq) || !next(line) || !next(line))    // The sequence, `+`, and the qualities.
                 throw std::runtime_error("a truncated FASTQ record in " + path);

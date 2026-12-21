@@ -203,6 +203,10 @@ jobs:
           cargo run -q --release --locked --example kmer_counts -- ../test/data/edge-cases.fa 4 | diff -u ../examples/expected/count_kmers.edge-cases.txt -
           cargo run -q --release --locked --example strand_membership -- "${RUNNER_TEMP}/ecoli.fa" "${RUNNER_TEMP}/reads.fq" |
             diff -u ../examples/expected/strand_membership.tsv -
+          awk 'NR == 1 { print "" } { print } NR % 4 == 0 { print "" }' "${RUNNER_TEMP}/reads.fq" > "${RUNNER_TEMP}/reads-blank.fq"
+          cargo run -q --release --locked --example kmer_counts -- "${RUNNER_TEMP}/reads-blank.fq" 4 | diff -u ../examples/expected/count_kmers.reads.txt -
+          cargo run -q --release --locked --example strand_membership -- "${RUNNER_TEMP}/ecoli.fa" "${RUNNER_TEMP}/reads-blank.fq" |
+            diff -u ../examples/expected/strand_membership.tsv -
       # The packages as crates.io takes them, with the sources that vendor.sh copies in; each builds from its package.
       # Cargo counts the copies, which git ignores, as uncommitted changes.
       - name: Package
