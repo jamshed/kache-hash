@@ -51,6 +51,11 @@ namespace counter
 // `lf`, on `thread_c` threads, on a table of this build's ISA.
 std::unique_ptr<Kmer_Set_Counter::Impl> new_impl(std::size_t n, std::size_t thread_c, double lf);
 
+// Returns whether `lf` is in `(0, 1]`, and a counter's table for `n` k-mers at
+// load factor `lf` is within the most buckets supported: the same for every
+// ISA.
+bool fits(std::size_t n, double lf);
+
 }
 
 KACHE_HASH_ABI_END

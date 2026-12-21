@@ -82,17 +82,24 @@ fn pieces(seqs: &[Vec<u8>]) -> Vec<&[u8]> {
     pieces
 }
 
-/// Returns the sequences of the uncompressed FASTA or FASTQ file `path`.
+/// Returns the sequences of the uncompressed FASTA or FASTQ file `path`. The first character after any blank lines sets
+/// the format, and blank lines outside records are skipped.
 fn read_seqs(path: &str) -> io::Result<Vec<Vec<u8>>> {
     let text = fs::read(path)?;
-    let lines = text.split(|&c| c == b'\n').map(<[u8]>::trim_ascii_end);
-    if text.starts_with(b"@") {
+    let mut lines = text.split(|&c| c == b'\n').map(<[u8]>::trim_ascii_end);
+    let mut seqs: Vec<Vec<u8>> = Vec::new();
+    if text.trim_ascii_start().starts_with(b"@") {
         // FASTQ: the second line of each record of four.
-        return Ok(lines.skip(1).step_by(4).map(<[u8]>::to_vec).collect());
+        while let Some(header) = lines.next() {
+            if !header.is_empty() {
+                seqs.extend(lines.next().map(<[u8]>::to_vec));
+                lines.nth(1); // The `+` line and the qualities.
+            }
+        }
+        return Ok(seqs);
     }
 
     // FASTA: the lines of each record after its header, joined.
-    let mut seqs: Vec<Vec<u8>> = Vec::new();
     for line in lines {
         if line.starts_with(b">") {
             seqs.push(Vec::new());

@@ -1,8 +1,7 @@
 # Continuous integration: the quick tests with each supported compiler, on Linux, in Release and Debug, for the x86-64-v3
 # level, for the runner's CPU, and dispatching between the x86-64-v3 and x86-64-v4 builds of the tables; on an Intel Mac;
-# under ASan and UBSan; and for AVX-512, and the dispatching build's choices on CPUs with and without it, under Intel's
-# SDE. Then the consumers of installs and sources, and the Rust crates. ThreadSanitizer joins once the buckets' locks and
-# the table's other publications use release and acquire atomics throughout, which it needs to follow them.
+# under ASan and UBSan, and under TSan; and for AVX-512, and the dispatching build's choices on CPUs with and without it,
+# under Intel's SDE. Then the consumers of installs and sources, and the Rust crates.
 
 name: CI
 
@@ -81,8 +80,14 @@ jobs:
         run: ctest --test-dir build -L quick -j 4
 
   sanitizers:
-    name: Linux, clang++-18, ASan and UBSan
+    name: Linux, clang++-18, ${{ matrix.sanitizers }}
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { sanitizers: ASan and UBSan, options: -DASAN=ON -DUBSAN=ON }
+          - { sanitizers: TSan, options: -DTSAN=ON }
     env:
       UBSAN_OPTIONS: print_stacktrace=1
     steps:
@@ -91,10 +96,13 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y clang-18 zlib1g-dev
       - name: Lower the entropy of mmap's addresses, which the sanitizers' memory layouts need
         run: sudo sysctl vm.mmap_rnd_bits=28
+      # Ubuntu's LLVM puts llvm-symbolizer on the path only as llvm-symbolizer-18, which the sanitizers don't look for.
+      - name: Put llvm-symbolizer on the path, which the sanitizers' reports need to name functions and lines
+        run: echo /usr/lib/llvm-18/bin >> "${GITHUB_PATH}"
       - name: Configure
         run: >
           cmake -S . -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_C_COMPILER=clang-18 -DCMAKE_CXX_COMPILER=clang++-18
-          -DKACHE_HASH_ARCH=x86-64-v3 -DKACHE_HASH_TEST_THREADS=4 -DASAN=ON -DUBSAN=ON
+          -DKACHE_HASH_ARCH=x86-64-v3 -DKACHE_HASH_TEST_THREADS=4 ${{ matrix.options }}
       - name: Build
         run: cmake --build build -j 4
       - name: Test
@@ -194,6 +202,10 @@ jobs:
           cargo run -q --release --locked --example kmer_counts -- "${RUNNER_TEMP}/ecoli.fa" 4 | diff -u ../examples/expected/count_kmers.ecoli.txt -
           cargo run -q --release --locked --example kmer_counts -- ../test/data/edge-cases.fa 4 | diff -u ../examples/expected/count_kmers.edge-cases.txt -
           cargo run -q --release --locked --example strand_membership -- "${RUNNER_TEMP}/ecoli.fa" "${RUNNER_TEMP}/reads.fq" |
+            diff -u ../examples/expected/strand_membership.tsv -
+          awk 'NR == 1 { print "" } { print } NR % 4 == 0 { print "" }' "${RUNNER_TEMP}/reads.fq" > "${RUNNER_TEMP}/reads-blank.fq"
+          cargo run -q --release --locked --example kmer_counts -- "${RUNNER_TEMP}/reads-blank.fq" 4 | diff -u ../examples/expected/count_kmers.reads.txt -
+          cargo run -q --release --locked --example strand_membership -- "${RUNNER_TEMP}/ecoli.fa" "${RUNNER_TEMP}/reads-blank.fq" |
             diff -u ../examples/expected/strand_membership.tsv -
       # The packages as crates.io takes them, with the sources that vendor.sh copies in; each builds from its package.
       # Cargo counts the copies, which git ignores, as uncommitted changes.

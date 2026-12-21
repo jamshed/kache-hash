@@ -66,11 +66,16 @@ static int read_seqs(const char* const path, seq_set* const s)
     if(s->seqs == NULL || s->lens == NULL)
         return -1;
 
-    const int fastq = size > 0 && s->text[0] == '@';
+    /* The first character after any blank lines sets the format. Blank lines
+     * outside records are skipped. */
+    char* p = s->text;
+    while(p < s->text + size && (*p == '\n' || *p == '\r'))
+        p++;
+    const int fastq = p < s->text + size && *p == '@';
     s->n = 0;
     char* out = NULL;   /* The end of the current FASTA sequence, joined so far. */
-    size_t line = 0;
-    for(char* p = s->text; p < s->text + size; ++line)
+    size_t field = 0;   /* The line's place in its FASTQ record. */
+    while(p < s->text + size)
     {
         char* const eol = memchr(p, '\n', (size_t)(s->text + size - p) + 1);
         size_t len = (size_t)(eol - p);
@@ -79,8 +84,10 @@ static int read_seqs(const char* const path, seq_set* const s)
 
         if(fastq)
         {
-            if(line % 4 == 1)
+            if(field == 1)
                 s->seqs[s->n] = p, s->lens[s->n++] = len;
+            if(field > 0 || len > 0)    /* Not a blank line between records, or after them. */
+                field = (field + 1) % 4;
         }
         else if(len > 0 && p[0] == '>')
             out = NULL;

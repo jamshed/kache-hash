@@ -1,8 +1,9 @@
 
 // Checks of the k-mer counting library against exact references. The reader gives the sequences that a sequential
-// parser does, for FASTA and FASTQ, of one and of several lines, with "\n" and "\r\n" line ends, from files and pipes,
-// in units small enough to split records; and it fails on malformed inputs. The counter's counts, histograms and
-// lookups are a brute-force count's. The other mode counts real inputs as PanGenie does, and reports the phases.
+// parser does, for FASTA and FASTQ, of one and of several lines, with "\n" and "\r\n" line ends, with blank lines
+// outside records, from files and pipes, in units small enough to split records; and it fails on malformed inputs.
+// The counter's counts, histograms, also overlapping ones, and lookups are a brute-force count's, and it rejects
+// arguments out of range. The other mode counts real inputs as PanGenie does, and reports the phases.
 // Usage: counter check <dir> [threads]    Writes its inputs into the directory `dir`.
 //        counter count <segments> <reads> <threads> <size> [load-factor] [histogram-file]
 
@@ -14,10 +15,13 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <csignal>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
+#include <limits>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -77,13 +81,28 @@ static std::vector<record_t> random_records(Rng& r, const std::size_t c, const s
 }
 
 
+// Returns the blank lines, of line ends `eol`, to put before a record of a text with blank lines outside records: 20
+// before the first record, iff `first`, more than a pipe's first unit in `check_reader` takes, and one or two before
+// others one time in 8.
+static std::string blank_lines(Rng& r, const std::string& eol, const bool first)
+{
+    std::string s;
+    for(std::size_t i = (first ? 20 : r.below(8) == 0 ? 1 + r.below(2) : 0); i > 0; --i)
+        s += eol;
+    return s;
+}
+
+
 // Returns the FASTA text of the records `R`, with line ends `eol`, but for the last line iff `last_eol`. A sequence is
 // in one line if `width` is 0, else in lines of a width of its own in `[1, width]`, with an empty line here and there.
-static std::string fasta(const std::vector<record_t>& R, Rng& r, const std::size_t width, const std::string& eol, const bool last_eol = true)
+// Iff `blank`, blank lines are outside records too, after the last record as well, which `last_eol` must then be.
+static std::string fasta(const std::vector<record_t>& R, Rng& r, const std::size_t width, const std::string& eol, const bool last_eol = true, const bool blank = false)
 {
     std::string s;
     for(const auto& [name, seq] : R)
     {
+        if(blank)
+            s += blank_lines(r, eol, s.empty());
         s += ">" + name + eol;
         if(width == 0)
         {
@@ -100,6 +119,8 @@ static std::string fasta(const std::vector<record_t>& R, Rng& r, const std::size
         }
     }
 
+    if(blank)
+        s += blank_lines(r, eol, true);
     if(!last_eol && !s.empty())
         s.resize(s.size() - eol.size());
     return s;
@@ -107,7 +128,7 @@ static std::string fasta(const std::vector<record_t>& R, Rng& r, const std::size
 
 
 // Returns the FASTQ text of the records `R`, as `fasta` does. Some quality lines begin with '@' or '+'.
-static std::string fastq(const std::vector<record_t>& R, Rng& r, const std::string& eol, const bool last_eol = true)
+static std::string fastq(const std::vector<record_t>& R, Rng& r, const std::string& eol, const bool last_eol = true, const bool blank = false)
 {
     std::string s;
     for(const auto& [name, seq] : R)
@@ -115,9 +136,13 @@ static std::string fastq(const std::vector<record_t>& R, Rng& r, const std::stri
         auto qual = random_seq(r, seq.size(), "!#%+5:@AEIJ");
         if(!qual.empty() && r.below(4) == 0)
             qual[0] = (r.below(2) ? '@' : '+');
+        if(blank)
+            s += blank_lines(r, eol, s.empty());
         s += "@" + name + eol + seq + eol + "+" + eol + qual + eol;
     }
 
+    if(blank)
+        s += blank_lines(r, eol, true);
     if(!last_eol && !s.empty())
         s.resize(s.size() - eol.size());
     return s;
@@ -137,8 +162,14 @@ static std::vector<std::string> parse(const std::string& s)
         i = j + 1;
     }
 
+    // The first line that isn't blank sets the format. Blank lines outside records are skipped: FASTA's add nothing to
+    // its sequences, and FASTQ's are where its headers are due.
+    std::size_t f = 0;
+    while(f < L.size() && L[f].empty())
+        f++;
+
     std::vector<std::string> S;
-    if(!s.empty() && s[0] == '>')
+    if(f < L.size() && L[f][0] == '>')
     {
         std::string seq;
         for(std::size_t i = 0; i <= L.size(); ++i)
@@ -151,10 +182,16 @@ static std::vector<std::string> parse(const std::string& s)
             else
                 seq += L[i];
     }
-    else if(!s.empty())
-        for(std::size_t i = 0; i + 1 < L.size(); i += 4)
-            if(!L[i + 1].empty())
-                S.push_back(L[i + 1]);
+    else
+        for(std::size_t i = f; i < L.size(); )
+            if(L[i].empty())
+                i++;
+            else
+            {
+                if(i + 1 < L.size() && !L[i + 1].empty())
+                    S.push_back(L[i + 1]);
+                i += 4;
+            }
 
     std::sort(S.begin(), S.end());
     return S;
@@ -167,6 +204,31 @@ static void write(const std::string& path, const std::string& text)
     std::ofstream out(path, std::ios::binary);
     out.write(text.data(), text.size());
 }
+
+
+// A thread that writes the text `text` into a pipe that it makes at `path`. It is joined, and the pipe removed, as it
+// is destroyed: also as a reader of the pipe throws, whose closing of the pipe fails the writes left, as SIGPIPE is
+// ignored.
+struct Pipe_Writer
+{
+    const std::string path;
+    std::thread w;
+
+    Pipe_Writer(const std::string& path, const std::string& text): path(path)
+    {
+        unlink(path.c_str());
+        if(mkfifo(path.c_str(), 0600) != 0)
+            throw std::runtime_error("cannot make the pipe " + path);
+
+        w = std::thread([this, &text](){ write(this->path, text); });
+    }
+
+    ~Pipe_Writer()
+    {
+        w.join();
+        unlink(path.c_str());
+    }
+};
 
 
 // Returns the sequences that a reader of `path` gives `thread_c` workers in units of `chunk_bytes` bytes, sorted.
@@ -198,46 +260,30 @@ static std::vector<std::string> read_all(const std::string& path, const std::siz
 // Returns what `read_all` does for the text `text` written by another thread into a pipe at `path`.
 static std::vector<std::string> read_pipe(const std::string& path, const std::string& text, const std::size_t thread_c, const std::size_t chunk_bytes, bool& ok)
 {
-    unlink(path.c_str());
-    if(mkfifo(path.c_str(), 0600) != 0)
-        throw std::runtime_error("cannot make the pipe " + path);
-
-    std::thread w([&](){ write(path, text); });
-    auto S = read_all(path, thread_c, chunk_bytes, ok);
-    w.join();
-    unlink(path.c_str());
-    return S;
+    const Pipe_Writer w(path, text);
+    return read_all(path, thread_c, chunk_bytes, ok);
 }
 
 
 // Returns whether reading the text `text` from a file at `path`, or from a pipe there iff `pipe`, fails.
 static bool fails(const std::string& path, const std::string& text, const bool pipe = false)
 {
+    std::optional<Pipe_Writer> w;
     if(!pipe)
         write(path, text);
     else
-    {
-        unlink(path.c_str());
-        mkfifo(path.c_str(), 0600);
-    }
+        w.emplace(path, text);
 
-    std::thread w;
-    if(pipe)    // The text fits in the pipe, so that the writer finishes even if the reader stops early.
-        w = std::thread([&](){ write(path, text); });
-
-    bool failed = false;
     try
     {
         Fastx_Reader(path, 64).read(3, [](std::size_t, const char* const*, const std::size_t*, std::size_t){});
     }
     catch(const std::runtime_error&)
     {
-        failed = true;
+        return true;
     }
 
-    if(pipe)
-        w.join();
-    return failed;
+    return false;
 }
 
 
@@ -258,6 +304,11 @@ static std::size_t check_reader(const std::string& dir, const std::size_t T)
         {"fastq-no-last-eol",   fastq(Q, r, "\n", false)},
         {"headers",             fasta(random_records(r, 100, 0, 0), r, 0, "\n")},
         {"empty",               ""},
+        {"fasta-blank",         fasta(R, r, 80, "\n", true, true)},
+        {"fastq-blank",         fastq(Q, r, "\n", true, true)},
+        {"fastq-blank-crlf",    fastq(Q, r, "\r\n", true, true)},
+        {"blank",               "\n\r\n\n"},
+        {"blank-split-crlf",    "\n" + blank_lines(r, "\r\n", true) + "@r\r\nACGT\r\n+\r\nIIII\r\n"},  // A pipe's first unit ends in a "\r".
     };
 
     std::size_t fail = 0;
@@ -290,6 +341,8 @@ static std::size_t check_reader(const std::string& dir, const std::size_t T)
         {"no '+' line",     "@r\nACGT\nIIII\n@s\nAC\n+\nII\n"},
         {"cut record",      "@r\nACGT\n+\nIIII\n@s\nAC\n"},
         {"unknown format",  "ACGT\n"},
+        {"unknown format after blank lines", "\n\r\nACGT\n"},
+        {"blank '+' line",  "@r\nACGT\n\nIIII\n"},
         {"gzip",            "\x1f\x8b\x08\x00"},
     };
 
@@ -448,10 +501,8 @@ static std::size_t check_counter(const std::string& dir, const std::size_t T)
             found = K.count(reads);
         else
         {
-            unlink((reads + ".pipe").c_str()), mkfifo((reads + ".pipe").c_str(), 0600);
-            std::thread w([&](){ write(reads + ".pipe", reads_text); });
+            const Pipe_Writer w(reads + ".pipe", reads_text);
             found = K.count(reads + ".pipe");
-            w.join();
         }
 
         K.prime(segments);  // Again: the counts stay.
@@ -476,7 +527,12 @@ static std::size_t check_counter(const std::string& dir, const std::size_t T)
             wrong += (!C.count(canonical(s.data())) && K.count_of(s.data()) != 0);
         }
 
-        const bool hist_ok = (K.histogram(3) == bins(3) && K.histogram(10'000) == bins(10'000));
+        // Two histograms at once, which the counter allows.
+        std::vector<std::size_t> H_3, H_10k;
+        std::thread h([&](){ H_3 = K.histogram(3); });
+        H_10k = K.histogram(10'000);
+        h.join();
+        const bool hist_ok = (H_3 == bins(3) && H_10k == bins(10'000));
         const bool ok = (size_primed == C.size() && K.size() == C.size() && found == found_exp && !wrong && hist_ok);
         const auto& tm = K.timings();
         std::printf("counter n %6zu, %2zu threads%s: size %zu (ref %zu), found %zu (ref %zu), %zu wrong lookups, histograms %s; "
@@ -490,9 +546,16 @@ static std::size_t check_counter(const std::string& dir, const std::size_t T)
     try { Kmer_Set_Counter(25, 1000, 1); } catch(const std::invalid_argument&) { caught++; }
     try { Kmer_Set_Counter(k, 1000, 0); } catch(const std::invalid_argument&) { caught++; }
     try { Kmer_Set_Counter(k, 1000, 129); } catch(const std::invalid_argument&) { caught++; }
+    for(const double lf : {0.0, -0.5, 1.5, std::numeric_limits<double>::quiet_NaN()})
+        try { Kmer_Set_Counter(k, 1000, 1, lf); } catch(const std::invalid_argument&) { caught++; }
+    try { Kmer_Set_Counter(k, std::size_t(1) << 40, 1); } catch(const std::invalid_argument&) { caught++; }
+    try { Kmer_Set_Counter(k, 1000, 1).histogram(SIZE_MAX); } catch(const std::invalid_argument&) { caught++; }
+    bool lf_1 = true;   // The largest load factor.
+    try { Kmer_Set_Counter(k, 1000, 1, 1.0); } catch(const std::invalid_argument&) { lf_1 = false; }
     const bool sup = (Kmer_Set_Counter::supports(31) && !Kmer_Set_Counter::supports(25));
-    std::printf("counter unsupported arguments: %zu of 3 fail, supports(31) and not (25): %s\n", caught, sup ? "yes" : "NO");
-    fail += (caught != 3 || !sup);
+    std::printf("counter unsupported arguments: %zu of 9 fail, load factor 1 taken: %s, supports(31) and not (25): %s\n",
+                caught, lf_1 ? "yes" : "NO", sup ? "yes" : "NO");
+    fail += (caught != 9 || !lf_1 || !sup);
 
     // The ISA that the tables run on, as in the C interface's test.
     const char* const isa_exp = std::getenv("KACHE_HASH_EXPECT_ISA");
@@ -546,6 +609,7 @@ static int count_inputs(const std::string& segments, const std::string& reads, c
 
 int main(const int argc, char* argv[])
 {
+    std::signal(SIGPIPE, SIG_IGN);  // A pipe's writer fails, rather than ends the program, if its reader stops early.
     const std::string mode = (argc > 1 ? argv[1] : "");
     try
     {

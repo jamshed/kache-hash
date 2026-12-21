@@ -42,6 +42,10 @@ public:
             token.push_back(M.register_user());
     }
 
+    // Returns whether a table for `n` k-mers at load factor `lf`, rounded up
+    // as the constructor rounds it, fits.
+    static bool fits(const std::size_t n, const double lf) { return table_t::fits(n, lf, true); }
+
     void prime(const std::string& path) override;
 
     std::size_t count(const std::string& path) override;
@@ -114,6 +118,12 @@ uint64_t Table_Counter::count_of(const char* const kmer) const
 std::unique_ptr<Kmer_Set_Counter::Impl> new_impl(const std::size_t n, const std::size_t thread_c, const double lf)
 {
     return std::make_unique<Table_Counter>(n, thread_c, lf);
+}
+
+
+bool fits(const std::size_t n, const double lf)
+{
+    return Table_Counter::fits(n, lf);
 }
 
 }

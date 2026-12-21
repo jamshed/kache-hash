@@ -20,6 +20,7 @@
 #include <iterator>
 #include <string>
 #include <thread>
+#include <type_traits>
 #include <vector>
 
 
@@ -95,7 +96,8 @@ static int check(const std::string& index, const std::string& neg, const std::si
 {
     typedef Streaming_Kmer_Hash_Table<k, mt_, T_, l> ht_t;
     constexpr bool is_set = std::is_void_v<T_>;
-    const auto inc = [](const uint64_t v){ return v + 1; };
+    typedef std::conditional_t<is_set, uint64_t, T_> count_t;
+    const auto inc = [](const count_t v){ return static_cast<count_t>(v + 1); };    // Counts wrap at narrow widths.
 
     const auto F = read(index, false);
     std::vector<std::string> S; // What the table is fed: pieces of at most 4096 bases (ragged for `multi`), overlapping by `k - 1`, so that threads share sequences.

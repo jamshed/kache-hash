@@ -33,15 +33,29 @@ constexpr std::size_t cut_window = std::size_t(1) << 20;    // Tail of a stream'
 enum class Format { fasta, fastq };
 
 
+// Returns the start of the first line at or after `s` that isn't blank, i.e.
+// "\n", "\r\n", or "\r" at the end, in the text ending at `e`; `e` if there is
+// none.
+const char* skip_blank_lines(const char* s, const char* const e)
+{
+    while(s < e && (*s == '\n' || (*s == '\r' && (s + 1 == e || s[1] == '\n'))))
+        s += (*s == '\r' && s + 1 < e ? 2 : 1);
+
+    return s;
+}
+
+
 // Returns the format of the input `path`, whose first bytes are `p[0..n)`,
-// `n > 0`.
+// `n > 0`: FASTA if they are blank lines only, as for an empty input.
 Format format_of(const char* const p, const std::size_t n, const std::string& path)
 {
     if(n >= 2 && static_cast<unsigned char>(p[0]) == 0x1f && static_cast<unsigned char>(p[1]) == 0x8b)
         throw std::runtime_error(path + " is gzip-compressed; decompress it, e.g. into a pipe");
-    if(p[0] == '>')
+
+    const char* const r = skip_blank_lines(p, p + n);
+    if(r == p + n || *r == '>')
         return Format::fasta;
-    if(p[0] == '@')
+    if(*r == '@')
         return Format::fastq;
 
     throw std::runtime_error(path + " is neither FASTA nor FASTQ: it starts with neither '>' nor '@'");
@@ -178,8 +192,9 @@ public:
 
 
 // Adds the sequences of the `format` records of `p[b..e)` to `batch`: `b` is
-// the start of a record, and `e` that of another, or the end of the input. `p`
-// is at byte `p_off` of the input.
+// the start of a record, or of the input, and `e` that of another record, or
+// the end of the input. Blank lines before a record are skipped. `p` is at
+// byte `p_off` of the input.
 void parse(const char* const p, const std::size_t b, const std::size_t e, const std::size_t p_off, const Format format, Batch& batch)
 {
     const char* r = p + b;
@@ -191,7 +206,7 @@ void parse(const char* const p, const std::size_t b, const std::size_t e, const 
     };
 
     if(format == Format::fasta)
-        while(r < end)
+        while((r = skip_blank_lines(r, end)) < end)
         {
             if(*r != '>')
                 malformed("expected a header");
@@ -221,7 +236,7 @@ void parse(const char* const p, const std::size_t b, const std::size_t e, const 
             batch.add_joined(off);
         }
     else
-        while(r < end)
+        while((r = skip_blank_lines(r, end)) < end)
         {
             if(*r != '@')
                 malformed("expected a header");
@@ -496,9 +511,12 @@ void Fastx_Reader::Impl::read_mapped(const std::size_t thread_c, const batch_f& 
 
 void Fastx_Reader::Impl::read_stream(const std::size_t thread_c, const batch_f& f, const done_f& done)
 {
-    // The first chunk sets the format.
+    // The first chunk sets the format, read past any blank lines.
     Unit cur;
     bool more = fill(fd, cur.buf, cur.size, chunk_bytes);
+    while(more && skip_blank_lines(cur.buf.data(), cur.buf.data() + cur.size) == cur.buf.data() + cur.size)
+        more = fill(fd, cur.buf, cur.size, 2 * cur.size);
+
     const auto format = (cur.size > 0 ? format_of(cur.buf.data(), cur.size, path) : Format::fasta);
     q.set_cap(2 * thread_c);
 

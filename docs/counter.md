@@ -24,7 +24,8 @@ Its operations run one at a time, but `histogram`s and `count_of`s run alongside
 ## Reading FASTA and FASTQ in parallel
 
 The library's `Fastx_Reader`, in `<kache_hash/Fastx_Reader.hpp>`, reads the sequences of a FASTA or FASTQ file in parallel, and feeds them to the counter's threads.
-The first character sets the format: `>` for FASTA, `@` for FASTQ.
+The first character after any blank lines sets the format: `>` for FASTA, `@` for FASTQ.
+Blank lines outside records are skipped.
 A regular file is memory-mapped and split among the workers; any other input, such as a pipe, is read by one more thread, which hands them chunks of whole records.
 
 ```cpp
