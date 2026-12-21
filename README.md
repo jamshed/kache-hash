@@ -3,6 +3,7 @@
 [![CI](https://github.com/jamshed/kache-hash/actions/workflows/ci.yml/badge.svg)](https://github.com/jamshed/kache-hash/actions/workflows/ci.yml)
 [![Docs](https://img.shields.io/badge/docs-jamshed.github.io%2Fkache--hash-blue.svg)](https://jamshed.github.io/kache-hash/)
 [![crates.io](https://img.shields.io/crates/v/kache-hash.svg)](https://crates.io/crates/kache-hash)
+[![Bioconda](https://img.shields.io/conda/vn/bioconda/kache-hash.svg)](https://anaconda.org/bioconda/kache-hash)
 [![License: BSD-3-Clause](https://img.shields.io/badge/license-BSD--3--Clause-blue.svg)](LICENSE)
 [![bioRxiv](https://img.shields.io/badge/bioRxiv-10.64898%2F2026.02.13.705625-b31b1b.svg)](https://doi.org/10.64898/2026.02.13.705625)
 [![Zenodo](https://img.shields.io/badge/Zenodo-10.5281%2Fzenodo.24757448-blue.svg)](https://doi.org/10.5281/zenodo.24757448)
