@@ -21,10 +21,11 @@ namespace kache_hash
 {
 
 // Parallel reader of the sequences of a FASTA or FASTQ file; interface designed
-// so that it can directly feed Jellyfish. The first character sets the format:
-// '>' for FASTA, '@' for FASTQ. A FASTA sequence joins the lines up to the next
-// header; a FASTQ record has four lines, and its quality line is as long as its
-// sequence. Lines end with "\n" or "\r\n". A regular file is memory-mapped and
+// so that it can directly feed Jellyfish. The first character after any blank
+// lines sets the format: '>' for FASTA, '@' for FASTQ. A FASTA sequence joins
+// the lines up to the next header; a FASTQ record has four lines, and its
+// quality line is as long as its sequence. Blank lines outside records are
+// skipped. Lines end with "\n" or "\r\n". A regular file is memory-mapped and
 // split among the workers; any other input, such as a pipe, is read by one more
 // thread, which hands them chunks of whole records.
 class KACHE_COUNTER_EXPORT Fastx_Reader

@@ -63,7 +63,9 @@ public:
     // Constructs a counter of `k`-mers with room for `n` k-mers at load factor
     // `lf`, beyond which it grows, with its table's bucket count rounded up to
     // a power of 2, and with `thread_c` threads in `[1, 128]` for its
-    // operations.
+    // operations. Throws `std::invalid_argument` for an unsupported `k`, a
+    // `thread_c` or an `lf` out of range, or an `n` for which the table would
+    // exceed the most buckets supported.
     Kmer_Set_Counter(uint16_t k, std::size_t n, std::size_t thread_c, double lf = 0.9);
 
     ~Kmer_Set_Counter();
@@ -79,7 +81,8 @@ public:
 
     // Returns the histogram of the counts: the number of k-mers with count `c`
     // at index `c`, for `c` in `[1, max]`, with 0 at index 0; zero and larger
-    // counts are left out.
+    // counts are left out. Throws `std::invalid_argument` if `max` is
+    // `SIZE_MAX`.
     std::vector<std::size_t> histogram(std::size_t max);
 
     // Returns the count of the k-mer of the `k` characters at `kmer`: 0 if it

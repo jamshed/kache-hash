@@ -2,6 +2,8 @@
 #include "Counter_Impl.hpp"
 #include "kache_hash/utility.hpp"
 
+#include <atomic>
+#include <cstdint>
 #include <stdexcept>
 #include <string>
 
@@ -45,6 +47,10 @@ Kmer_Set_Counter::Kmer_Set_Counter(const uint16_t k, const std::size_t n, const 
         throw std::invalid_argument("k-mers of length " + std::to_string(k) + " are not supported, only of " + std::to_string(Impl::k));
     if(thread_c < 1 || thread_c > Impl::max_thread_c)
         throw std::invalid_argument("the thread count must be in [1, " + std::to_string(Impl::max_thread_c) + "]");
+    if(!(lf > 0 && lf <= 1))
+        throw std::invalid_argument("the load factor must be in (0, 1]");
+    if(!counter::fits(n, lf))
+        throw std::invalid_argument("a table for " + std::to_string(n) + " k-mers at this load factor exceeds the most buckets supported");
 
     const auto t_0 = now();
 #ifdef KACHE_HASH_DISPATCH
@@ -78,9 +84,13 @@ std::size_t Kmer_Set_Counter::count(const std::string& path)
 
 std::vector<std::size_t> Kmer_Set_Counter::histogram(const std::size_t max)
 {
+    if(max == SIZE_MAX)
+        throw std::invalid_argument("the histogram's largest count must be less than SIZE_MAX");
+
     const auto t_0 = now();
     auto h = impl->histogram(max);
-    impl->timings.histogram += duration(now() - t_0);
+    // NB: Atomic, as `histogram`s may overlap.
+    std::atomic_ref<double>(impl->timings.histogram).fetch_add(duration(now() - t_0), std::memory_order_relaxed);
     return h;
 }
 

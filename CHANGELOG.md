@@ -2,6 +2,15 @@
 
 Notable changes to *k*ache-hash, by release.
 
+## Unreleased
+
+### Fixed
+
+- The counter aborted on load factors outside (0, 1], and on sizes beyond its table's most buckets: it now throws `std::invalid_argument` on them, as on its other arguments.
+- The counter's `histogram(SIZE_MAX)` wrote out of bounds: it now throws `std::invalid_argument`.
+- Overlapping histograms added to the counter's timings unsynchronized, a data race in C++: they now add atomically.
+- The FASTX reader rejected blank lines before a file's first record, and between and after FASTQ records: it now skips them.
+
 ## 0.8.1 (2026-12-18)
 
 ### Added

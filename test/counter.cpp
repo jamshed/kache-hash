@@ -1,8 +1,9 @@
 
 // Checks of the k-mer counting library against exact references. The reader gives the sequences that a sequential
-// parser does, for FASTA and FASTQ, of one and of several lines, with "\n" and "\r\n" line ends, from files and pipes,
-// in units small enough to split records; and it fails on malformed inputs. The counter's counts, histograms and
-// lookups are a brute-force count's. The other mode counts real inputs as PanGenie does, and reports the phases.
+// parser does, for FASTA and FASTQ, of one and of several lines, with "\n" and "\r\n" line ends, with blank lines
+// outside records, from files and pipes, in units small enough to split records; and it fails on malformed inputs.
+// The counter's counts, histograms, also overlapping ones, and lookups are a brute-force count's, and it rejects
+// arguments out of range. The other mode counts real inputs as PanGenie does, and reports the phases.
 // Usage: counter check <dir> [threads]    Writes its inputs into the directory `dir`.
 //        counter count <segments> <reads> <threads> <size> [load-factor] [histogram-file]
 
@@ -18,6 +19,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -77,13 +79,28 @@ static std::vector<record_t> random_records(Rng& r, const std::size_t c, const s
 }
 
 
+// Returns the blank lines, of line ends `eol`, to put before a record of a text with blank lines outside records: 20
+// before the first record, iff `first`, more than a pipe's first unit in `check_reader` takes, and one or two before
+// others one time in 8.
+static std::string blank_lines(Rng& r, const std::string& eol, const bool first)
+{
+    std::string s;
+    for(std::size_t i = (first ? 20 : r.below(8) == 0 ? 1 + r.below(2) : 0); i > 0; --i)
+        s += eol;
+    return s;
+}
+
+
 // Returns the FASTA text of the records `R`, with line ends `eol`, but for the last line iff `last_eol`. A sequence is
 // in one line if `width` is 0, else in lines of a width of its own in `[1, width]`, with an empty line here and there.
-static std::string fasta(const std::vector<record_t>& R, Rng& r, const std::size_t width, const std::string& eol, const bool last_eol = true)
+// Iff `blank`, blank lines are outside records too, after the last record as well, which `last_eol` must then be.
+static std::string fasta(const std::vector<record_t>& R, Rng& r, const std::size_t width, const std::string& eol, const bool last_eol = true, const bool blank = false)
 {
     std::string s;
     for(const auto& [name, seq] : R)
     {
+        if(blank)
+            s += blank_lines(r, eol, s.empty());
         s += ">" + name + eol;
         if(width == 0)
         {
@@ -100,6 +117,8 @@ static std::string fasta(const std::vector<record_t>& R, Rng& r, const std::size
         }
     }
 
+    if(blank)
+        s += blank_lines(r, eol, true);
     if(!last_eol && !s.empty())
         s.resize(s.size() - eol.size());
     return s;
@@ -107,7 +126,7 @@ static std::string fasta(const std::vector<record_t>& R, Rng& r, const std::size
 
 
 // Returns the FASTQ text of the records `R`, as `fasta` does. Some quality lines begin with '@' or '+'.
-static std::string fastq(const std::vector<record_t>& R, Rng& r, const std::string& eol, const bool last_eol = true)
+static std::string fastq(const std::vector<record_t>& R, Rng& r, const std::string& eol, const bool last_eol = true, const bool blank = false)
 {
     std::string s;
     for(const auto& [name, seq] : R)
@@ -115,9 +134,13 @@ static std::string fastq(const std::vector<record_t>& R, Rng& r, const std::stri
         auto qual = random_seq(r, seq.size(), "!#%+5:@AEIJ");
         if(!qual.empty() && r.below(4) == 0)
             qual[0] = (r.below(2) ? '@' : '+');
+        if(blank)
+            s += blank_lines(r, eol, s.empty());
         s += "@" + name + eol + seq + eol + "+" + eol + qual + eol;
     }
 
+    if(blank)
+        s += blank_lines(r, eol, true);
     if(!last_eol && !s.empty())
         s.resize(s.size() - eol.size());
     return s;
@@ -137,8 +160,14 @@ static std::vector<std::string> parse(const std::string& s)
         i = j + 1;
     }
 
+    // The first line that isn't blank sets the format. Blank lines outside records are skipped: FASTA's add nothing to
+    // its sequences, and FASTQ's are where its headers are due.
+    std::size_t f = 0;
+    while(f < L.size() && L[f].empty())
+        f++;
+
     std::vector<std::string> S;
-    if(!s.empty() && s[0] == '>')
+    if(f < L.size() && L[f][0] == '>')
     {
         std::string seq;
         for(std::size_t i = 0; i <= L.size(); ++i)
@@ -151,10 +180,16 @@ static std::vector<std::string> parse(const std::string& s)
             else
                 seq += L[i];
     }
-    else if(!s.empty())
-        for(std::size_t i = 0; i + 1 < L.size(); i += 4)
-            if(!L[i + 1].empty())
-                S.push_back(L[i + 1]);
+    else
+        for(std::size_t i = f; i < L.size(); )
+            if(L[i].empty())
+                i++;
+            else
+            {
+                if(i + 1 < L.size() && !L[i + 1].empty())
+                    S.push_back(L[i + 1]);
+                i += 4;
+            }
 
     std::sort(S.begin(), S.end());
     return S;
@@ -258,6 +293,11 @@ static std::size_t check_reader(const std::string& dir, const std::size_t T)
         {"fastq-no-last-eol",   fastq(Q, r, "\n", false)},
         {"headers",             fasta(random_records(r, 100, 0, 0), r, 0, "\n")},
         {"empty",               ""},
+        {"fasta-blank",         fasta(R, r, 80, "\n", true, true)},
+        {"fastq-blank",         fastq(Q, r, "\n", true, true)},
+        {"fastq-blank-crlf",    fastq(Q, r, "\r\n", true, true)},
+        {"blank",               "\n\r\n\n"},
+        {"blank-split-crlf",    "\n" + blank_lines(r, "\r\n", true) + "@r\r\nACGT\r\n+\r\nIIII\r\n"},  // A pipe's first unit ends in a "\r".
     };
 
     std::size_t fail = 0;
@@ -290,6 +330,8 @@ static std::size_t check_reader(const std::string& dir, const std::size_t T)
         {"no '+' line",     "@r\nACGT\nIIII\n@s\nAC\n+\nII\n"},
         {"cut record",      "@r\nACGT\n+\nIIII\n@s\nAC\n"},
         {"unknown format",  "ACGT\n"},
+        {"unknown format after blank lines", "\n\r\nACGT\n"},
+        {"blank '+' line",  "@r\nACGT\n\nIIII\n"},
         {"gzip",            "\x1f\x8b\x08\x00"},
     };
 
@@ -476,7 +518,12 @@ static std::size_t check_counter(const std::string& dir, const std::size_t T)
             wrong += (!C.count(canonical(s.data())) && K.count_of(s.data()) != 0);
         }
 
-        const bool hist_ok = (K.histogram(3) == bins(3) && K.histogram(10'000) == bins(10'000));
+        // Two histograms at once, which the counter allows.
+        std::vector<std::size_t> H_3, H_10k;
+        std::thread h([&](){ H_3 = K.histogram(3); });
+        H_10k = K.histogram(10'000);
+        h.join();
+        const bool hist_ok = (H_3 == bins(3) && H_10k == bins(10'000));
         const bool ok = (size_primed == C.size() && K.size() == C.size() && found == found_exp && !wrong && hist_ok);
         const auto& tm = K.timings();
         std::printf("counter n %6zu, %2zu threads%s: size %zu (ref %zu), found %zu (ref %zu), %zu wrong lookups, histograms %s; "
@@ -490,9 +537,16 @@ static std::size_t check_counter(const std::string& dir, const std::size_t T)
     try { Kmer_Set_Counter(25, 1000, 1); } catch(const std::invalid_argument&) { caught++; }
     try { Kmer_Set_Counter(k, 1000, 0); } catch(const std::invalid_argument&) { caught++; }
     try { Kmer_Set_Counter(k, 1000, 129); } catch(const std::invalid_argument&) { caught++; }
+    for(const double lf : {0.0, -0.5, 1.5, std::numeric_limits<double>::quiet_NaN()})
+        try { Kmer_Set_Counter(k, 1000, 1, lf); } catch(const std::invalid_argument&) { caught++; }
+    try { Kmer_Set_Counter(k, std::size_t(1) << 40, 1); } catch(const std::invalid_argument&) { caught++; }
+    try { Kmer_Set_Counter(k, 1000, 1).histogram(SIZE_MAX); } catch(const std::invalid_argument&) { caught++; }
+    bool lf_1 = true;   // The largest load factor.
+    try { Kmer_Set_Counter(k, 1000, 1, 1.0); } catch(const std::invalid_argument&) { lf_1 = false; }
     const bool sup = (Kmer_Set_Counter::supports(31) && !Kmer_Set_Counter::supports(25));
-    std::printf("counter unsupported arguments: %zu of 3 fail, supports(31) and not (25): %s\n", caught, sup ? "yes" : "NO");
-    fail += (caught != 3 || !sup);
+    std::printf("counter unsupported arguments: %zu of 9 fail, load factor 1 taken: %s, supports(31) and not (25): %s\n",
+                caught, lf_1 ? "yes" : "NO", sup ? "yes" : "NO");
+    fail += (caught != 9 || !lf_1 || !sup);
 
     // The ISA that the tables run on, as in the C interface's test.
     const char* const isa_exp = std::getenv("KACHE_HASH_EXPECT_ISA");
