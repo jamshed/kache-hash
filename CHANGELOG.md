@@ -2,7 +2,7 @@
 
 Notable changes to *k*ache-hash, by release.
 
-## Unreleased
+## 0.8.2 (2026-12-21)
 
 ### Added
 

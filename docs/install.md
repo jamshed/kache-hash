@@ -59,7 +59,7 @@ When set, `KACHE_HASH_SHARED_LIBS` takes its type only: a component installed wi
 
 ```cmake
 include(FetchContent)
-FetchContent_Declare(kache_hash GIT_REPOSITORY https://github.com/jamshed/kache-hash.git GIT_TAG v0.8.1 FIND_PACKAGE_ARGS)
+FetchContent_Declare(kache_hash GIT_REPOSITORY https://github.com/jamshed/kache-hash.git GIT_TAG v0.8.2 FIND_PACKAGE_ARGS)
 FetchContent_MakeAvailable(kache_hash)
 ```
 
