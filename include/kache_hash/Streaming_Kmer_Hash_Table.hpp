@@ -241,6 +241,11 @@ private:
     // Returns the checksums of the bucket with metadata `md`.
     static cs_vec load_cs(const auto& md);
 
+    // Returns the checksums of the bucket with metadata `md`, read without its
+    // lock: a stale read may only misdirect a prefetch, or miss that the bucket
+    // filled.
+    static cs_vec peek_cs(const auto& md);
+
     // Returns the checksum `c` broadcast to a vector.
     static cs_vec splat_cs(uint8_t c);
 
@@ -1126,6 +1131,13 @@ inline auto Streaming_Kmer_Hash_Table<k, mt_, T_, l>::load_cs(const auto& md) ->
 
 
 template <uint16_t k, bool mt_, typename T_, uint16_t l>
+inline auto Streaming_Kmer_Hash_Table<k, mt_, T_, l>::peek_cs(const auto& md) -> cs_vec
+{
+    return simd::peek_cs(md.cs);
+}
+
+
+template <uint16_t k, bool mt_, typename T_, uint16_t l>
 inline auto Streaming_Kmer_Hash_Table<k, mt_, T_, l>::splat_cs(const uint8_t c) -> cs_vec
 {
     return simd::splat_cs(c);
@@ -1470,7 +1482,7 @@ template <uint16_t k, bool mt_, typename T_, uint16_t l>
 inline bool Streaming_Kmer_Hash_Table<k, mt_, T_, l>::insert_at_resize(const flat_t& x, const uint8_t c, const uint64_t h, const bool sec, std::size_t p, std::size_t q)
 {
     const auto zero = zero_cs();
-    const auto full = [&](const std::size_t i){ return eq_mask(load_cs(md_new(i)), zero) == 0; };
+    const auto full = [&](const std::size_t i){ return eq_mask(peek_cs(md_new(i)), zero) == 0; };  // Without the lock.
 
     // A full primary bucket's spill mark is tested without its lock, and set with it.
     const auto b = bucket_of(h);
@@ -1491,8 +1503,9 @@ inline bool Streaming_Kmer_Hash_Table<k, mt_, T_, l>::insert_at_resize(const fla
     if(locked)
         lock_ordered<true>(p, q);
 
-    const auto c_vec_p = load_cs(md_new(p));
-    const auto c_vec_q = load_cs(md_new(q));
+    // Without the locks only if both buckets are full, as they then stay.
+    const auto c_vec_p = peek_cs(md_new(p));
+    const auto c_vec_q = peek_cs(md_new(q));
 
     const auto cmp_p = eq_mask(c_vec_p, zero);
     const auto cmp_q = eq_mask(c_vec_q, zero);
@@ -1765,7 +1778,7 @@ inline void Streaming_Kmer_Hash_Table<k, mt_, T_, l>::resize()
             const auto stage = [&](Pending& e)
             {
                 const auto i = bucket_of(e.h);
-                const auto empty = eq_mask(load_cs(md(i)), zero_cs());
+                const auto empty = eq_mask(peek_cs(md(i)), zero_cs());
                 if(empty)
                     T.template prefetch_slot<true>(i, std::countr_zero(empty));
                 else
@@ -2366,7 +2379,7 @@ inline void Streaming_Kmer_Hash_Table<k, mt_, T_, l>::prefetch_slot(const Kmer_D
     const auto i = (insert_ ? bucket_of(d.h) : bucket_of(d));
     // NB: Without the bucket's lock, an insert may read these checksums as others write them; they only steer
     // prefetches, which a stale read misdirects at worst.
-    const auto c_vec = load_cs(md(i));
+    const auto c_vec = peek_cs(md(i));
     const auto cand = eq_mask(c_vec, splat_cs(d.c));
     if(!cand)
     {

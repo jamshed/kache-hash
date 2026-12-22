@@ -39,6 +39,23 @@
 #endif
 
 
+// Under ThreadSanitizer, `KACHE_HASH_NO_TSAN` exempts a function from TSan's
+// checks, for reads that race by design: TSan instruments neither it nor what
+// it inlines, and it isn't inlined into others.
+#if defined(__SANITIZE_THREAD__)
+#define KACHE_HASH_TSAN 1
+#elif defined(__has_feature)
+#if __has_feature(thread_sanitizer)
+#define KACHE_HASH_TSAN 1
+#endif
+#endif
+#if defined(KACHE_HASH_TSAN)
+#define KACHE_HASH_NO_TSAN __attribute__((no_sanitize("thread"), noinline))
+#else
+#define KACHE_HASH_NO_TSAN
+#endif
+
+
 
 // The inline namespace of the headers' code, which tells apart the builds of
 // the code paths: on x86-64, `avx512` with AVX-512, where the tables take other

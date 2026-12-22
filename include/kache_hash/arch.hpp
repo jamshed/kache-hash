@@ -99,7 +99,8 @@ inline uint32_t to_mask(const u8x32& v)
 
 
 // Returns the checksums at `cs`, which is aligned to 32 bytes.
-inline cs_vec load_cs(const uint8_t* const cs)
+// NB: Always inlined, so into `peek_cs` too under TSan.
+__attribute__((always_inline)) inline cs_vec load_cs(const uint8_t* const cs)
 {
 #if defined(KACHE_HASH_X86_64)
     return _mm256_load_si256(reinterpret_cast<const __m256i*>(cs));
@@ -110,6 +111,16 @@ inline cs_vec load_cs(const uint8_t* const cs)
     std::memcpy(v.b, cs, sizeof(v.b));
     return v;
 #endif
+}
+
+
+// Returns the checksums at `cs`, as `load_cs`, but without their bucket's lock:
+// as other threads may write them meanwhile, the result may be stale, so it may
+// only steer prefetches, or find a bucket full, as inserts never empty a slot.
+// NB: These reads race by design, so TSan doesn't check them, as it never checks AVX2's 32-byte loads anyway.
+KACHE_HASH_NO_TSAN inline cs_vec peek_cs(const uint8_t* const cs)
+{
+    return load_cs(cs);
 }
 
 
