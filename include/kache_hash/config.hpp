@@ -9,8 +9,23 @@
 // definitions.
 
 
-#if (defined(__x86_64__) || defined(_M_X64)) && !defined(__AVX2__)
-#error "kache-hash needs AVX2: compile with -mavx2, -march=x86-64-v3, or -march=native on a CPU with AVX2."
+// The code path of the headers, by the target: x86-64's, with AVX2, and with
+// AVX-512 too where the target has it; AArch64's, with NEON; and a portable
+// one, of plain C++ and GCC's vector extensions, on other CPUs. Defining
+// `KACHE_HASH_PORTABLE` takes the portable path on any CPU.
+#if defined(KACHE_HASH_PORTABLE)
+#elif defined(__x86_64__) || defined(_M_X64)
+#ifndef __AVX2__
+#error "kache-hash needs AVX2: compile with -mavx2, -march=x86-64-v3, or -march=native on a CPU with AVX2, or define KACHE_HASH_PORTABLE."
+#endif
+#define KACHE_HASH_X86_64 1
+#if defined(__AVX512F__)
+#define KACHE_HASH_AVX512 1
+#endif
+#elif (defined(__aarch64__) || defined(_M_ARM64)) && !defined(__AARCH64EB__)
+#define KACHE_HASH_AARCH64 1
+#else
+#define KACHE_HASH_PORTABLE 1
 #endif
 
 
@@ -25,22 +40,24 @@
 
 
 
-// The inline namespace of the headers' code, which tells apart the builds for
-// different ISAs: on x86-64, `avx512` with AVX-512, where the tables take other
-// code paths, and `avx2` otherwise; and `neon` on AArch64. Units built for each
-// define distinct tables, so that a program can link both, as the compiled
-// libraries' dispatching builds do, and a table can't pass between them.
-#if defined(__AVX512F__)
+// The inline namespace of the headers' code, which tells apart the builds of
+// the code paths: on x86-64, `avx512` with AVX-512, where the tables take other
+// code paths, and `avx2` otherwise; `neon` on AArch64; and `portable`. Units
+// built for each define distinct tables, so that a program can link several,
+// as the compiled libraries' dispatching builds do, and a table can't pass
+// between them.
+#if defined(KACHE_HASH_AVX512)
 #define KACHE_HASH_ABI avx512
 #define KACHE_HASH_ABI_NAME "avx512"
-#elif defined(__x86_64__) || defined(_M_X64)
+#elif defined(KACHE_HASH_X86_64)
 #define KACHE_HASH_ABI avx2
 #define KACHE_HASH_ABI_NAME "avx2"
-#elif defined(__aarch64__) || defined(_M_ARM64)
+#elif defined(KACHE_HASH_AARCH64)
 #define KACHE_HASH_ABI neon
 #define KACHE_HASH_ABI_NAME "neon"
 #else
-#error "kache-hash supports x86-64 (with AVX2) and AArch64 (with NEON) only."
+#define KACHE_HASH_ABI portable
+#define KACHE_HASH_ABI_NAME "portable"
 #endif
 #define KACHE_HASH_ABI_BEGIN inline namespace KACHE_HASH_ABI {
 #define KACHE_HASH_ABI_END }

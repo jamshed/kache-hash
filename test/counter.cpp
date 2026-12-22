@@ -560,7 +560,7 @@ static std::size_t check_counter(const std::string& dir, const std::size_t T)
     // The ISA that the tables run on, as in the C interface's test.
     const char* const isa_exp = std::getenv("KACHE_HASH_EXPECT_ISA");
     const std::string isa = Kmer_Set_Counter::isa();
-    const bool isa_ok = (isa == "avx2" || isa == "avx512" || isa == "neon") && (isa_exp == nullptr || isa == isa_exp);
+    const bool isa_ok = (isa == "avx2" || isa == "avx512" || isa == "neon" || isa == "portable") && (isa_exp == nullptr || isa == isa_exp);
     std::printf("counter tables run on %s  %s\n", isa.c_str(), isa_ok ? "ok" : "<-- WRONG");
     fail += !isa_ok;
     return fail;

@@ -5,16 +5,13 @@
 
 
 #include "config.hpp"
+#include "arch.hpp"
 #include "DNA.hpp"
 
 #include <cstdint>
 #include <cstddef>
 #include <cstring>
-
-#ifdef __AVX2__
 #include <bit>
-#include <immintrin.h>
-#endif
 
 
 namespace kache_hash
@@ -201,19 +198,12 @@ public:
 inline std::size_t DNA_Utility::acgt_prefix(const char* const s, const std::size_t n)
 {
     std::size_t i = 0;
-#ifdef __AVX2__
-    // 32 characters at a time: a character is ACGT iff its lower-case form is one of acgt.
-    const auto lower = _mm256_set1_epi8(0x20);
-    const auto a = _mm256_set1_epi8('a'), c = _mm256_set1_epi8('c'), g = _mm256_set1_epi8('g'), t = _mm256_set1_epi8('t');
-    for(; i + 32 <= n; i += 32)
+    for(; i + 32 <= n; i += 32) // 32 characters at a time.
     {
-        const auto x = _mm256_or_si256(_mm256_loadu_si256(reinterpret_cast<const __m256i*>(s + i)), lower);
-        const auto is_base = _mm256_or_si256(_mm256_or_si256(_mm256_cmpeq_epi8(x, a), _mm256_cmpeq_epi8(x, c)), _mm256_or_si256(_mm256_cmpeq_epi8(x, g), _mm256_cmpeq_epi8(x, t)));
-        const auto not_base = ~static_cast<uint32_t>(_mm256_movemask_epi8(is_base));
+        const auto not_base = ~simd::acgt_mask(s + i);
         if(not_base)
             return i + std::countr_zero(not_base);
     }
-#endif
 
     for(; i < n; ++i)
     {
