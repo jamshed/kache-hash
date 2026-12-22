@@ -39,10 +39,12 @@ option(KACHE_HASH_BUILD_TESTS "Build the tests, for CTest; top-level builds only
 option(KACHE_HASH_BUILD_EXAMPLES "Build the examples, which CTest runs with the tests; top-level builds only." ${KACHE_HASH_TOP_LEVEL})
 
 # The ISA of the compiled targets, i.e. the libraries, the benchmarks and the tools: `native`, the building CPU's, by
-# default; `x86-64-v3` (AVX2) or `x86-64-v4` (AVX-512), for binaries that run on other CPUs; `dispatch`, for libraries
-# that hold the tables' builds for both and pick one at runtime, by the CPU, the default under conda-build and
-# cibuildwheel, with the other targets for x86-64-v3; or `none`, for the toolchain's flags alone. The header-only library
-# takes its consumers' flags.
+# default; `x86-64-v3` (AVX2) or `x86-64-v4` (AVX-512), for binaries that run on other x86-64 CPUs; `dispatch`, the
+# default under conda-build and cibuildwheel, for binaries that run on any CPU of the target's architecture, which on
+# x86-64 makes libraries that hold the tables' builds for both levels and pick one at runtime, by the CPU, with the
+# other targets for x86-64-v3, and elsewhere builds for the toolchain's baseline; or `none`, for the toolchain's flags
+# alone. On CPUs other than x86-64 and AArch64, which take the headers' portable code path, the compiled targets take
+# the toolchain's flags. The header-only library takes its consumers' flags.
 if(DEFINED ENV{CONDA_BUILD} OR DEFINED ENV{CIBUILDWHEEL})
     set(KACHE_HASH_ARCH_DEFAULT dispatch)
 else()
@@ -88,63 +90,56 @@ elseif(CMAKE_CXX_COMPILER_ID STREQUAL "Clang" AND CMAKE_CXX_COMPILER_VERSION VER
 endif()
 
 
-# Whether the build targets x86-64: an x86-64 build on Apple silicon, to run under Rosetta, sets it through
-# `CMAKE_OSX_ARCHITECTURES`.
-if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$" OR (APPLE AND CMAKE_OSX_ARCHITECTURES STREQUAL "x86_64"))
+# The CPU that the build targets: on macOS, `CMAKE_OSX_ARCHITECTURES`' if set, such as x86_64 for builds on Apple
+# silicon that run under Rosetta, and `CMAKE_SYSTEM_PROCESSOR` otherwise; and whether it is x86-64 or AArch64.
+if(APPLE AND CMAKE_OSX_ARCHITECTURES)
+    set(KACHE_HASH_TARGET_CPU ${CMAKE_OSX_ARCHITECTURES})
+else()
+    set(KACHE_HASH_TARGET_CPU ${CMAKE_SYSTEM_PROCESSOR})
+endif()
+set(x86_names "^(x86_64|AMD64|amd64)$")
+set(aarch64_names "^(aarch64|arm64|ARM64)$")
+set(KACHE_HASH_X86 FALSE)
+set(KACHE_HASH_AARCH64 FALSE)
+if(KACHE_HASH_TARGET_CPU MATCHES ${x86_names})
     set(KACHE_HASH_X86 TRUE)
-else()
-    set(KACHE_HASH_X86 FALSE)
-endif()
-
-# Whether it targets AArch64 instead, as builds on Apple silicon do by default.
-if(NOT KACHE_HASH_X86 AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64|ARM64)$")
+elseif(KACHE_HASH_TARGET_CPU MATCHES ${aarch64_names})
     set(KACHE_HASH_AARCH64 TRUE)
-else()
-    set(KACHE_HASH_AARCH64 FALSE)
 endif()
 
-# The ISA flags of `KACHE_HASH_ARCH`. Under Rosetta, which can't run the native CPU's code, `native` targets Haswell's
-# AVX2. AArch64 compilers take the native CPU as `-mcpu`: not all of them take it as `-march`. x86-64-v4's generic
-# tuning leaves GCC free to vectorize loops with 512-bit vectors; its builds prefer 256-bit ones, as GCC's tunings for
-# Intel's AVX-512 CPUs do, which makes positive queries 13–16% faster on Cascade Lake.
+# The ISA flags of `KACHE_HASH_ARCH`. A build for another CPU than the building one, such as an x86-64 build on Apple
+# silicon, to run under Rosetta, can't target the native CPU: there `native` targets Haswell's AVX2 on x86-64, and the
+# baseline elsewhere. AArch64 compilers take the native CPU as `-mcpu`: not all of them take it as `-march`. x86-64-v4's
+# generic tuning leaves GCC free to vectorize loops with 512-bit vectors; its builds prefer 256-bit ones, as GCC's
+# tunings for Intel's AVX-512 CPUs do, which makes positive queries 13–16% faster on Cascade Lake.
 set(ARCH_FLAGS_V4 -march=x86-64-v4 -mprefer-vector-width=256)
-if(KACHE_HASH_ARCH STREQUAL "native")
-    if(APPLE AND CMAKE_OSX_ARCHITECTURES STREQUAL "x86_64" AND CMAKE_HOST_SYSTEM_PROCESSOR STREQUAL "arm64")
-        set(ARCH_FLAGS -march=haswell)
-    elseif(KACHE_HASH_AARCH64)
-        set(ARCH_FLAGS -mcpu=native)
-    else()
-        set(ARCH_FLAGS -march=native)
-    endif()
-elseif(KACHE_HASH_ARCH STREQUAL "x86-64-v3")
-    set(ARCH_FLAGS -march=x86-64-v3)
-elseif(KACHE_HASH_ARCH STREQUAL "x86-64-v4")
-    set(ARCH_FLAGS ${ARCH_FLAGS_V4})
-elseif(KACHE_HASH_ARCH STREQUAL "dispatch")
-    set(ARCH_FLAGS -march=x86-64-v3)
-    set(ARCH_FLAGS_AVX512 ${ARCH_FLAGS_V4})
-elseif(KACHE_HASH_ARCH STREQUAL "none")
-    set(ARCH_FLAGS "")
-else()
+set(ARCH_FLAGS "")
+if(NOT KACHE_HASH_ARCH MATCHES "^(native|x86-64-v3|x86-64-v4|dispatch|none)$")
     message(FATAL_ERROR "KACHE_HASH_ARCH is ${KACHE_HASH_ARCH}, not one of native, x86-64-v3, x86-64-v4, dispatch, and none.")
-endif()
-
-# Off x86-64, the compiled targets build for AArch64, with `native` or `none` for now, and for other CPUs with `none`.
-if(NOT KACHE_HASH_X86 AND NOT KACHE_HASH_ARCH STREQUAL "none"
-   AND NOT (KACHE_HASH_AARCH64 AND KACHE_HASH_ARCH STREQUAL "native"))
+elseif(KACHE_HASH_X86)
+    if(KACHE_HASH_ARCH STREQUAL "native" AND NOT CMAKE_HOST_SYSTEM_PROCESSOR MATCHES ${x86_names})
+        set(ARCH_FLAGS -march=haswell)
+    elseif(KACHE_HASH_ARCH STREQUAL "native")
+        set(ARCH_FLAGS -march=native)
+    elseif(KACHE_HASH_ARCH STREQUAL "x86-64-v3")
+        set(ARCH_FLAGS -march=x86-64-v3)
+    elseif(KACHE_HASH_ARCH STREQUAL "x86-64-v4")
+        set(ARCH_FLAGS ${ARCH_FLAGS_V4})
+    elseif(KACHE_HASH_ARCH STREQUAL "dispatch")
+        set(ARCH_FLAGS -march=x86-64-v3)
+        set(ARCH_FLAGS_AVX512 ${ARCH_FLAGS_V4})
+    endif()
+elseif(KACHE_HASH_ARCH MATCHES "^x86-64-v[34]$")
+    # A parent project's builds go on, with the toolchain's flags.
     if(KACHE_HASH_TOP_LEVEL)
         set(KACHE_HASH_ARCH_CHECK FATAL_ERROR)
     else()
         set(KACHE_HASH_ARCH_CHECK WARNING)
     endif()
-    if(KACHE_HASH_AARCH64)
-        message(${KACHE_HASH_ARCH_CHECK} "On AArch64, KACHE_HASH_ARCH is native or none for now, and this build sets "
-                "${KACHE_HASH_ARCH}.")
-    else()
-        message(${KACHE_HASH_ARCH_CHECK} "kache-hash's compiled targets need an x86-64 CPU with AVX2, or an AArch64 "
-                "CPU, for now, and this build targets ${CMAKE_SYSTEM_PROCESSOR}; with KACHE_HASH_ARCH none, they take "
-                "the toolchain's flags alone.")
-    endif()
+    message(${KACHE_HASH_ARCH_CHECK} "KACHE_HASH_ARCH is ${KACHE_HASH_ARCH}, an x86-64 level, and this build targets "
+            "${KACHE_HASH_TARGET_CPU}.")
+elseif(KACHE_HASH_AARCH64 AND KACHE_HASH_ARCH STREQUAL "native" AND CMAKE_HOST_SYSTEM_PROCESSOR MATCHES ${aarch64_names})
+    set(ARCH_FLAGS -mcpu=native)
 endif()
 
 # Keep branches from crossing or ending on 32-byte boundaries: Skylake-derived cores (such as Cascade Lake) can't serve
@@ -244,8 +239,9 @@ target_link_libraries(kache_hash INTERFACE Threads::Threads)
 # with `KACHE_HASH_SHARED_LIBS` if set, and with `BUILD_SHARED_LIBS` otherwise, exporting the symbols of its interface
 # only, and position-independent either way. Its sources take kache-hash's flags, and Release's in a build without a
 # type, as a parent project's may be; its interface takes neither, nor C++20. The sources after `DISPATCHED` hold the
-# tables' code: with `KACHE_HASH_ARCH` dispatch, they compile for x86-64-v3 and again for x86-64-v4, into the object
-# library `<target>_avx512`, and the others, defining `KACHE_HASH_DISPATCH`, pick one of the two builds at runtime.
+# tables' code: with `KACHE_HASH_ARCH` dispatch on x86-64, they compile for x86-64-v3 and again for x86-64-v4, into the
+# object library `<target>_avx512`, and the others, defining `KACHE_HASH_DISPATCH`, pick one of the two builds at
+# runtime.
 function(kache_hash_add_library target)
     cmake_parse_arguments(PARSE_ARGV 1 lib "" "" "DISPATCHED")
     set(type)
@@ -268,7 +264,7 @@ function(kache_hash_add_library target)
                                                POSITION_INDEPENDENT_CODE ON VERSION ${PROJECT_VERSION}
                                                SOVERSION ${PROJECT_VERSION_MAJOR}.${PROJECT_VERSION_MINOR})
 
-    if(KACHE_HASH_ARCH STREQUAL "dispatch" AND lib_DISPATCHED)
+    if(KACHE_HASH_ARCH STREQUAL "dispatch" AND KACHE_HASH_X86 AND lib_DISPATCHED)
         add_library(${target}_avx512 OBJECT ${lib_DISPATCHED})
         target_compile_options(${target}_avx512 PRIVATE ${COMPILE_FLAGS_AVX512} $<$<STREQUAL:$<CONFIG>,>:-O3>)
         target_compile_definitions(${target}_avx512 PRIVATE $<$<STREQUAL:$<CONFIG>,>:NDEBUG>)

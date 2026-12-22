@@ -106,8 +106,8 @@ endif()
 kache_hash_table_tests(ecoli ${fixtures}/ecoli.fa.gz ${fixtures}/chr21.fa.gz quick)
 kache_hash_table_tests(chr21 ${fixtures}/chr21.fa.gz ${fixtures}/ecoli.fa.gz quick)
 
-# A dispatching build's AVX2 tables, which the tests above take only on CPUs without AVX-512.
-if(KACHE_HASH_ARCH STREQUAL "dispatch")
+# A dispatching build's AVX2 tables, on x86-64, which the tests above take only on CPUs without AVX-512.
+if(KACHE_HASH_ARCH STREQUAL "dispatch" AND KACHE_HASH_X86)
     set(avx2 "KACHE_HASH_ISA=avx2;KACHE_HASH_EXPECT_ISA=avx2")
     if(TARGET kache_capi)
         kache_hash_test(capi.ecoli.avx2 quick ${T} capi ${fixtures}/ecoli.fa.gz ${fixtures}/chr21.fa.gz ${T})

@@ -339,7 +339,7 @@ fn version() {
 #[test]
 fn isa() {
     let isa = kache_hash::isa();
-    assert!(isa == "avx2" || isa == "avx512", "{isa}");
+    assert!(matches!(isa, "avx2" | "avx512" | "neon" | "portable"), "{isa}");
     if let Ok(expected) = std::env::var("KACHE_HASH_EXPECT_ISA") {
         assert_eq!(isa, expected);
     }

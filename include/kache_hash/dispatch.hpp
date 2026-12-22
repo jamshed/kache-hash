@@ -8,6 +8,14 @@
 // tables' AVX2 and AVX-512 builds, of the one to make their tables with. Their
 // units built for the baseline ISA include it; it is not installed.
 
+#include "config.hpp"
+
+// NB: Only x86-64's builds dispatch; elsewhere, `dispatch` builds once. Nor can they take the portable path: both of
+// their builds would take it, into one inline namespace.
+#if !defined(KACHE_HASH_X86_64)
+#error "kache-hash's dispatching builds pick between x86-64's AVX2 and AVX-512 builds, and this unit takes the portable path or targets another CPU."
+#endif
+
 #include <cpuid.h>
 #include <cstdlib>
 #include <cstring>

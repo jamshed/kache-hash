@@ -55,9 +55,11 @@ public:
     static bool supports(uint16_t k);
 
     // Returns the ISA that the counter's tables run on this CPU: "avx512" or
-    // "avx2". A build for one ISA returns it, and a dispatching build, which
-    // holds both, picks AVX-512 on CPUs with it, unless the environment
-    // variable `KACHE_HASH_ISA` is `avx2`.
+    // "avx2" on x86-64, "neon" on AArch64, or "portable" on the portable code
+    // path, which other CPUs take. A build for one ISA returns it, and a
+    // dispatching build on x86-64, which holds both of its own, picks AVX-512
+    // on CPUs with it, unless the environment variable `KACHE_HASH_ISA` is
+    // `avx2`.
     static const char* isa();
 
     // Constructs a counter of `k`-mers with room for `n` k-mers at load factor

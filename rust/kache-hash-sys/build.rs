@@ -1,8 +1,8 @@
 // Compiles kache-hash's C interface library, `kache_capi`, with the `cc` crate, and links it with the C++ standard
 // library: from kache-hash's tree when the crate builds within it, and otherwise from the copy of the sources that
-// `rust/vendor.sh` puts in the package. A dispatching build, the default, compiles the tables' sources twice, for
-// x86-64-v3 and for x86-64-v4, into the one library, which picks one at runtime; the crate's docs say which ISA a build
-// targets.
+// `rust/vendor.sh` puts in the package. A dispatching build, the default, compiles the tables' sources twice on x86-64,
+// for x86-64-v3 and for x86-64-v4, into the one library, which picks one at runtime, and once elsewhere, for the
+// target's baseline; the crate's docs say which ISA a build targets.
 
 use std::env;
 use std::path::{Path, PathBuf};
@@ -21,13 +21,12 @@ fn main() {
         return;
     }
 
-    let target_arch = env::var("CARGO_CFG_TARGET_ARCH").unwrap();
-    if target_arch != "x86_64" {
-        panic!("kache-hash needs an x86-64 CPU with AVX2 for now, and this build targets {target_arch}.");
-    }
-
     let root = sources();
     let arch = arch();
+    let target = env::var("CARGO_CFG_TARGET_ARCH").unwrap();
+    if target != "x86_64" && arch.starts_with("x86-64") {
+        panic!("KACHE_HASH_ARCH is {arch}, an x86-64 level, and this build targets {target}.");
+    }
 
     // The C interface's sources: the one that checks the calls and makes the tables, and those of the tables, one per
     // type of values.
@@ -41,26 +40,30 @@ fn main() {
         .collect();
     tables.sort();
 
-    if arch == "dispatch" {
+    if target == "x86_64" && arch == "dispatch" {
         // The tables' AVX-512 build, which the library's front, built for the baseline, picks on CPUs with AVX-512. Its
         // objects go in a directory of their own, as their names are those of the baseline's.
         let out = PathBuf::from(env::var("OUT_DIR").unwrap()).join("avx512");
-        let avx512 = build(&root, Some("x86-64-v4")).out_dir(out).files(&tables).compile_intermediates();
-        build(&root, Some("x86-64-v3"))
+        let avx512 = build(&root, Some("-march=x86-64-v4")).out_dir(out).files(&tables).compile_intermediates();
+        build(&root, Some("-march=x86-64-v3"))
             .define("KACHE_HASH_DISPATCH", None)
             .file(&front)
             .files(&tables)
             .objects(&avx512)
             .compile("kache_capi");
     } else {
-        // An x86-64 build on another host, such as one on Apple silicon to run under Rosetta, can't target the native
-        // CPU; it targets Haswell's AVX2 then, as kache-hash's CMake does.
-        let march = match arch.as_str() {
-            "native" if !env::var("HOST").unwrap().starts_with("x86_64") => Some("haswell"),
-            "none" => None,
-            level => Some(level),
+        // A build for another CPU than the host's, such as an x86-64 build on Apple silicon to run under Rosetta, can't
+        // target the native CPU: it targets Haswell's AVX2 then on x86-64, as kache-hash's CMake does, and the baseline
+        // elsewhere. AArch64 compilers take the native CPU as `-mcpu`. Other CPUs take the portable code path, with the
+        // compiler's own flags, as does `dispatch` off x86-64.
+        let native = env::var("HOST").unwrap().starts_with(&format!("{target}-"));
+        let cpu = match (arch.as_str(), target.as_str()) {
+            ("native", "x86_64") if !native => Some("-march=haswell".to_owned()),
+            ("native", "aarch64") if native => Some("-mcpu=native".to_owned()),
+            ("native" | "x86-64-v3" | "x86-64-v4", "x86_64") => Some(format!("-march={arch}")),
+            _ => None,
         };
-        build(&root, march).file(&front).files(&tables).compile("kache_capi");
+        build(&root, cpu.as_deref()).file(&front).files(&tables).compile("kache_capi");
     }
 
     // The header `kache_hash/kache_capi.h` is under `DEP_KACHE_CAPI_INCLUDE`, for dependents' build scripts.
@@ -70,9 +73,9 @@ fn main() {
     }
 }
 
-/// Returns a build of C++ sources of kache-hash's tree at `root`, with its CMake's flags, for the CPU `march`, or for
-/// the compiler's own flags alone.
-fn build(root: &Path, march: Option<&str>) -> cc::Build {
+/// Returns a build of C++ sources of kache-hash's tree at `root`, with its CMake's flags, for the CPU that the flag `cpu`
+/// names, such as `-march=x86-64-v3`, or for the compiler's own flags alone.
+fn build(root: &Path, cpu: Option<&str>) -> cc::Build {
     let mut build = cc::Build::new();
     build
         .cpp(true)
@@ -88,15 +91,17 @@ fn build(root: &Path, march: Option<&str>) -> cc::Build {
         .flag("-fvisibility=hidden")
         .flag("-fvisibility-inlines-hidden");
 
-    if let Some(m) = march {
-        build.flag(format!("-march={m}"));
+    if let Some(c) = cpu {
+        build.flag(c);
 
         // Prefer 256-bit vectors in the compiler's own vectorization, as kache-hash's CMake does for x86-64-v4, whose
         // generic tuning leaves 512-bit ones free: 256-bit ones make positive queries 13–16% faster on Cascade Lake.
-        if m == "x86-64-v4" {
+        if c == "-march=x86-64-v4" {
             build.flag("-mprefer-vector-width=256");
         }
+    }
 
+    if cpu.is_some() && env::var("CARGO_CFG_TARGET_ARCH").unwrap() == "x86_64" {
         // Keep branches from crossing or ending on 32-byte boundaries, for Skylake-derived cores' JCC erratum, as
         // kache-hash's CMake does.
         let pad = if build.get_compiler().is_like_clang() {
@@ -131,7 +136,7 @@ fn sources() -> PathBuf {
 }
 
 /// Returns the ISA to compile for: `KACHE_HASH_ARCH`'s, if set; otherwise the native CPU if rustc targets it, x86-64-v4 if
-/// rustc's target features include AVX-512's, and both x86-64-v3 and x86-64-v4 otherwise, for a dispatching build.
+/// rustc's target features include AVX-512's, and `dispatch` otherwise, which on x86-64 is both x86-64-v3 and x86-64-v4.
 fn arch() -> String {
     if let Ok(a) = env::var("KACHE_HASH_ARCH") {
         if !ARCHES.contains(&a.as_str()) {
