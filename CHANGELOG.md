@@ -2,6 +2,20 @@
 
 Notable changes to *k*ache-hash, by release.
 
+## Unreleased
+
+### Added
+
+- AArch64, with NEON, on Linux and on macOS, where Apple silicon now runs natively. Thanks to rbartelme ([#5](https://github.com/jamshed/kache-hash/pull/5)), whose pull request ported the table to NEON.
+- A portable code path, of plain C++ and GCC's vector extensions, which CPUs other than x86-64 and AArch64 take, and which `KACHE_HASH_PORTABLE` takes on any CPU.
+- `kache_isa()`, `Kmer_Set_Counter::isa()`, and the Rust crate's `isa()` return `"neon"` on AArch64, and `"portable"` on the portable code path.
+- Continuous integration on AArch64, on Linux, under TSan too, and on Apple silicon; and on the portable path, on x86-64. A Stress workflow repeats the concurrent tables' resizing cases natively on AArch64.
+- `KH_NATIVE=1` for `test/check.sh`, which builds and runs the tests natively on Apple silicon, rather than under Rosetta.
+
+### Changed
+
+- CMake and the Rust crates build off x86-64. On AArch64, `KACHE_HASH_ARCH`'s `native` targets the building CPU, with `-mcpu=native`, and `dispatch` the toolchain's baseline; on other CPUs, the libraries take the toolchain's flags.
+
 ## 0.8.2 (2026-12-21)
 
 ### Added
