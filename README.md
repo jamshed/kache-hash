@@ -65,7 +65,7 @@ A project then finds them with `find_package(kache_hash REQUIRED COMPONENTS capi
 
 ```cmake
 include(FetchContent)
-FetchContent_Declare(kache_hash GIT_REPOSITORY https://github.com/jamshed/kache-hash.git GIT_TAG v0.8.2 FIND_PACKAGE_ARGS)
+FetchContent_Declare(kache_hash GIT_REPOSITORY https://github.com/jamshed/kache-hash.git GIT_TAG v0.9.0 FIND_PACKAGE_ARGS)
 FetchContent_MakeAvailable(kache_hash)
 target_link_libraries(app PRIVATE kache_hash::kache_hash)
 ```

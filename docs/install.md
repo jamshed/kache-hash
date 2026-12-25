@@ -44,7 +44,7 @@ Branches of the compiled code are kept from crossing or ending on 32-byte bounda
 A project finds the installed package, with the components it needs, and links its targets:
 
 ```cmake
-find_package(kache_hash 0.8 REQUIRED COMPONENTS capi counter)
+find_package(kache_hash 0.9 REQUIRED COMPONENTS capi counter)
 target_link_libraries(app PRIVATE kache_hash::kache_hash)   # The header-only table.
 target_link_libraries(tool PRIVATE kache_hash::kache_capi)  # The C interface.
 ```
@@ -61,7 +61,7 @@ When set, `KACHE_HASH_SHARED_LIBS` takes its type only: a component installed wi
 
 ```cmake
 include(FetchContent)
-FetchContent_Declare(kache_hash GIT_REPOSITORY https://github.com/jamshed/kache-hash.git GIT_TAG v0.8.2 FIND_PACKAGE_ARGS)
+FetchContent_Declare(kache_hash GIT_REPOSITORY https://github.com/jamshed/kache-hash.git GIT_TAG v0.9.0 FIND_PACKAGE_ARGS)
 FetchContent_MakeAvailable(kache_hash)
 ```
 

@@ -49,14 +49,14 @@ dependencies = [
 
 [[package]]
 name = "kache-hash"
-version = "0.8.2"
+version = "0.9.0"
 dependencies = [
  "kache-hash-sys",
 ]
 
 [[package]]
 name = "kache-hash-sys"
-version = "0.8.2"
+version = "0.9.0"
 dependencies = [
  "cc",
 ]
