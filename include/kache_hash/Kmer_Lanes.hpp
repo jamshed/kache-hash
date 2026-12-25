@@ -5,6 +5,7 @@
 
 
 #include "config.hpp"
+#include "arch.hpp"
 #include "Kmer_Batch.hpp"
 
 #include <cstdint>
@@ -14,8 +15,6 @@
 #include <algorithm>
 #include <utility>
 #include <cassert>
-
-#include <immintrin.h>
 
 
 namespace kache_hash
@@ -37,7 +36,7 @@ public:
     static constexpr std::size_t L = 4; // Number of lanes: 4 keeps the vectors at 256 bits, which spares the clock frequency.
     static constexpr std::size_t T = 16;    // Number of bases a chunk advances each lane by.
 
-    typedef uint64_t vec __attribute__((vector_size(32)));  // A 64-bit value per lane.
+    typedef simd::u64x4 vec;    // A 64-bit value per lane.
 
     // Descriptions of a chunk of k-mers, a vector per base: `key[t][j]` etc.
     // are of the k-mer ending at the chunk's `t`'th base in the `j`'th lane,
@@ -249,6 +248,27 @@ inline bool Kmer_Lanes<k, l>::next(Chunk& out)
 template <uint16_t k, uint16_t l>
 inline void Kmer_Lanes<k, l>::minimizer_hashes(const uint64_t* const x, const std::size_t n, uint64_t* const h)
 {
+#if defined(KACHE_HASH_PORTABLE)
+    // NB: A k-mer at a time, in words, as the portable path passes no vectors between functions (see `simd::cs_vec`).
+    for(std::size_t i = 0; i < n; ++i)
+    {
+        const auto f = x[i];
+
+        // The reverse complement: complemented bases, reversed by swapping 2-bit pairs, then nibbles, then bytes.
+        auto r = ~f;
+        r = ((r >> 2) & 0x3333333333333333) | ((r & 0x3333333333333333) << 2);
+        r = ((r >> 4) & 0x0F0F0F0F0F0F0F0F) | ((r & 0x0F0F0F0F0F0F0F0F) << 4);
+        r = __builtin_bswap64(r) >> (64 - 2 * k);
+
+        // The l-mer at offset `p` of a k-mer has its reverse complement at offset `k - l - p` of the k-mer's reverse
+        // complement.
+        uint64_t m = ~uint64_t(0);
+        for(std::size_t p = 0; p < w; ++p)
+            m = std::min(m, wang_u64(std::min((f >> (2 * (k - l - p))) & lmer_mask, (r >> (2 * p)) & lmer_mask)));
+
+        h[i] = m;
+    }
+#else
     for(std::size_t i = 0; i < n; i += L)
     {
         const auto c = std::min(L, n - i);  // Number of k-mers in the lanes.
@@ -261,8 +281,7 @@ inline void Kmer_Lanes<k, l>::minimizer_hashes(const uint64_t* const x, const st
         vec r = ~f;
         r = ((r >> 2) & splat(0x3333333333333333)) | ((r & splat(0x3333333333333333)) << 2);
         r = ((r >> 4) & splat(0x0F0F0F0F0F0F0F0F)) | ((r & splat(0x0F0F0F0F0F0F0F0F)) << 4);
-        const auto byte_rev = _mm256_setr_epi8(7, 6, 5, 4, 3, 2, 1, 0, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0, 15, 14, 13, 12, 11, 10, 9, 8);
-        r = reinterpret_cast<vec>(_mm256_shuffle_epi8(reinterpret_cast<__m256i>(r), byte_rev)) >> (64 - 2 * k);
+        r = simd::reverse_bytes(r) >> (64 - 2 * k);
 
         // The l-mer at offset `p` of a k-mer has its reverse complement at offset `k - l - p` of the k-mer's reverse
         // complement.
@@ -273,6 +292,7 @@ inline void Kmer_Lanes<k, l>::minimizer_hashes(const uint64_t* const x, const st
         std::memcpy(h_l, &m, sizeof(m));
         std::copy(h_l, h_l + c, h + i);
     }
+#endif
 }
 
 

@@ -1,7 +1,10 @@
-# Continuous integration: the quick tests with each supported compiler, on Linux, in Release and Debug, for the x86-64-v3
-# level, for the runner's CPU, and dispatching between the x86-64-v3 and x86-64-v4 builds of the tables; on an Intel Mac;
-# under ASan and UBSan, and under TSan; and for AVX-512, and the dispatching build's choices on CPUs with and without it,
-# under Intel's SDE. Then the consumers of installs and sources, and the Rust crates.
+# Continuous integration: the quick tests on Linux, in Release and Debug, on x86-64 with each supported compiler, for
+# the x86-64-v3 level, for the runner's CPU, and dispatching between the x86-64-v3 and x86-64-v4 builds of the tables;
+# and on AArch64 with the oldest and newest GCC and the newest Clang, for the runner's CPU and for the baseline, which a
+# dispatching build takes there. Then on the portable path, forced on x86-64; on Intel and Apple silicon Macs; under
+# ASan and UBSan, and under TSan, which runs on AArch64 too; and for AVX-512, and the dispatching build's choices on
+# CPUs with and without it, under Intel's SDE. Last, the consumers of installs and sources, and the Rust crates, on both
+# CPUs.
 
 name: CI
 
@@ -23,7 +26,9 @@ env:
 
 jobs:
   linux:
-    name: Linux, ${{ matrix.cxx }}, ${{ matrix.build }}, ${{ matrix.arch }}
+    name: >-
+      Linux (${{ endsWith(matrix.os, '-arm') && 'AArch64' || 'x86-64' }}), ${{ matrix.cxx }}, ${{ matrix.build }},
+      ${{ matrix.arch }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -42,6 +47,12 @@ jobs:
           - { os: ubuntu-24.04, package: clang-18, cc: clang-18, cxx: clang++-18, build: Release, arch: native }
           - { os: ubuntu-24.04, package: clang-18, cc: clang-18, cxx: clang++-18, build: Release, arch: dispatch }
           - { os: ubuntu-24.04, package: clang-18, cc: clang-18, cxx: clang++-18, build: Debug, arch: x86-64-v3 }
+          - { os: ubuntu-24.04-arm, package: g++-11, cc: gcc-11, cxx: g++-11, build: Release, arch: native }
+          - { os: ubuntu-24.04-arm, package: g++-14, cc: gcc-14, cxx: g++-14, build: Release, arch: native }
+          - { os: ubuntu-24.04-arm, package: g++-14, cc: gcc-14, cxx: g++-14, build: Release, arch: dispatch }
+          - { os: ubuntu-24.04-arm, package: g++-14, cc: gcc-14, cxx: g++-14, build: Debug, arch: dispatch }
+          - { os: ubuntu-24.04-arm, package: clang-18, cc: clang-18, cxx: clang++-18, build: Release, arch: native }
+          - { os: ubuntu-24.04-arm, package: clang-18, cc: clang-18, cxx: clang++-18, build: Release, arch: dispatch }
     steps:
       - uses: actions/checkout@v5
       - name: Install the compiler and zlib
@@ -49,45 +60,81 @@ jobs:
       - name: Show the CPU
         run: |
           lscpu | grep -E '^(Model name|CPU\(s\)):'
-          grep -q -w avx512f /proc/cpuinfo && echo "AVX-512: yes" || echo "AVX-512: no"
+          if [ "${RUNNER_ARCH}" = X64 ]; then
+              grep -q -w avx512f /proc/cpuinfo && echo "AVX-512: yes" || echo "AVX-512: no"
+          fi
       - name: Configure
         run: >
           cmake -S . -B build -DCMAKE_BUILD_TYPE=${{ matrix.build }} -DCMAKE_C_COMPILER=${{ matrix.cc }}
           -DCMAKE_CXX_COMPILER=${{ matrix.cxx }} -DKACHE_HASH_ARCH=${{ matrix.arch }} -DKACHE_HASH_TEST_THREADS=4
       - name: Build
         run: cmake --build build -j 4
+      # On AArch64, the tables must take NEON, and not the portable path.
+      - name: Expect the tables on NEON
+        if: runner.arch == 'ARM64'
+        run: echo KACHE_HASH_EXPECT_ISA=neon >> "${GITHUB_ENV}"
       - name: Test
         run: ctest --test-dir build -L quick -j 4
 
+  # The portable path, which CPUs other than x86-64 and AArch64 take, forced on x86-64.
+  portable:
+    name: Linux (x86-64), g++-14, Release, portable path
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install the compiler and zlib
+        run: sudo apt-get update && sudo apt-get install -y g++-14 zlib1g-dev
+      - name: Configure
+        run: >
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=gcc-14 -DCMAKE_CXX_COMPILER=g++-14
+          -DKACHE_HASH_ARCH=none -DCMAKE_CXX_FLAGS=-DKACHE_HASH_PORTABLE -DKACHE_HASH_TEST_THREADS=4
+      - name: Build
+        run: cmake --build build -j 4
+      - name: Test
+        run: ctest --test-dir build -L quick -j 4
+        env:
+          KACHE_HASH_EXPECT_ISA: portable
+
   macos:
-    name: macOS (Intel), Apple Clang, Release, ${{ matrix.arch }}
-    runs-on: macos-15-intel
+    name: macOS (${{ matrix.cpu }}), Apple Clang, Release, ${{ matrix.arch }}
+    runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
+        os: [macos-15-intel, macos-15]
         arch: [native, dispatch]
+        include:
+          - { os: macos-15-intel, cpu: Intel }
+          - { os: macos-15, cpu: Apple silicon }
     steps:
       - uses: actions/checkout@v5
       - name: Show the CPU
         run: |
           sysctl -n machdep.cpu.brand_string
-          [ "$(sysctl -n hw.optional.avx512f 2>/dev/null)" = 1 ] && echo "AVX-512: yes" || echo "AVX-512: no"
+          if [ "${RUNNER_ARCH}" = X64 ]; then
+              [ "$(sysctl -n hw.optional.avx512f 2>/dev/null)" = 1 ] && echo "AVX-512: yes" || echo "AVX-512: no"
+          fi
       - name: Configure
         run: cmake -S . -B build -DKACHE_HASH_ARCH=${{ matrix.arch }} -DKACHE_HASH_TEST_THREADS=4
       - name: Build
         run: cmake --build build -j 4
+      # On AArch64, the tables must take NEON, and not the portable path.
+      - name: Expect the tables on NEON
+        if: runner.arch == 'ARM64'
+        run: echo KACHE_HASH_EXPECT_ISA=neon >> "${GITHUB_ENV}"
       - name: Test
         run: ctest --test-dir build -L quick -j 4
 
   sanitizers:
-    name: Linux, clang++-18, ${{ matrix.sanitizers }}
-    runs-on: ubuntu-24.04
+    name: Linux (${{ endsWith(matrix.os, '-arm') && 'AArch64' || 'x86-64' }}), clang++-18, ${{ matrix.sanitizers }}
+    runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { sanitizers: ASan and UBSan, options: -DASAN=ON -DUBSAN=ON }
-          - { sanitizers: TSan, options: -DTSAN=ON }
+          - { os: ubuntu-24.04, arch: x86-64-v3, sanitizers: ASan and UBSan, options: -DASAN=ON -DUBSAN=ON }
+          - { os: ubuntu-24.04, arch: x86-64-v3, sanitizers: TSan, options: -DTSAN=ON }
+          - { os: ubuntu-24.04-arm, arch: dispatch, sanitizers: TSan, options: -DTSAN=ON }
     env:
       UBSAN_OPTIONS: print_stacktrace=1
     steps:
@@ -102,14 +149,18 @@ jobs:
       - name: Configure
         run: >
           cmake -S . -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_C_COMPILER=clang-18 -DCMAKE_CXX_COMPILER=clang++-18
-          -DKACHE_HASH_ARCH=x86-64-v3 -DKACHE_HASH_TEST_THREADS=4 ${{ matrix.options }}
+          -DKACHE_HASH_ARCH=${{ matrix.arch }} -DKACHE_HASH_TEST_THREADS=4 ${{ matrix.options }}
       - name: Build
         run: cmake --build build -j 4
+      # On AArch64, the tables must take NEON, and not the portable path.
+      - name: Expect the tables on NEON
+        if: runner.arch == 'ARM64'
+        run: echo KACHE_HASH_EXPECT_ISA=neon >> "${GITHUB_ENV}"
       - name: Test
         run: ctest --test-dir build -L quick -j 4
 
   sde:
-    name: Linux, g++-14, Release, ${{ matrix.arch }} under Intel SDE
+    name: Linux (x86-64), g++-14, Release, ${{ matrix.arch }} under Intel SDE
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
@@ -158,20 +209,29 @@ jobs:
           KACHE_HASH_EXPECT_ISA=avx512 ctest --test-dir build -L quick -j 4 --timeout 600 -R '^capi\.'
 
   consumer:
-    name: Linux, g++-14, consumers of installs and sources
-    runs-on: ubuntu-24.04
+    name: Linux (${{ endsWith(matrix.os, '-arm') && 'AArch64' || 'x86-64' }}), g++-14, consumers of installs and sources
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
     steps:
       - uses: actions/checkout@v5
       - name: Install the compiler, zlib, pkg-config and rsync
         run: sudo apt-get update && sudo apt-get install -y g++-14 zlib1g-dev pkg-config rsync
+      # This configure only sets up the test, whose builds of kache-hash take the default ISA, the runner's CPU's.
       - name: Configure
-        run: cmake -S . -B build -DCMAKE_C_COMPILER=gcc-14 -DCMAKE_CXX_COMPILER=g++-14 -DKACHE_HASH_ARCH=x86-64-v3
+        run: cmake -S . -B build -DCMAKE_C_COMPILER=gcc-14 -DCMAKE_CXX_COMPILER=g++-14
       - name: Test
         run: ctest --test-dir build -L consumer
 
   rust:
-    name: Rust crates
-    runs-on: ubuntu-24.04
+    name: Rust crates, Linux (${{ endsWith(matrix.os, '-arm') && 'AArch64' || 'x86-64' }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
     defaults:
       run:
         working-directory: rust
@@ -179,9 +239,14 @@ jobs:
       - uses: actions/checkout@v5
       - name: Install Rust's stable toolchain, with clippy
         run: rustup toolchain install stable --profile minimal --component clippy && rustup default stable
+      # On AArch64, the tables must take NEON, and not the portable path.
+      - name: Expect the tables on NEON
+        if: runner.arch == 'ARM64'
+        run: echo KACHE_HASH_EXPECT_ISA=neon >> "${GITHUB_ENV}"
       - name: Test
         run: cargo test --workspace --locked
       - name: Test, with the AVX2 tables
+        if: runner.arch == 'X64'
         run: cargo test --workspace --locked
         env:
           KACHE_HASH_ISA: avx2
@@ -213,7 +278,7 @@ jobs:
         run: ./vendor.sh && cargo package --workspace --locked --allow-dirty
 
   rust-msrv:
-    name: Rust crates, Rust 1.85
+    name: Rust crates, Linux (x86-64), Rust 1.85
     runs-on: ubuntu-24.04
     defaults:
       run:

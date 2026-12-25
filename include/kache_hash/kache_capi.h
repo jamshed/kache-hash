@@ -122,9 +122,10 @@ typedef int (*kache_keys_fn)(void* ctx, const uint64_t* keys, const void* values
 KACHE_CAPI_EXPORT const char* kache_version(void) KACHE_NOEXCEPT;
 
 // Returns the ISA that the library's tables run on this CPU: "avx512" or
-// "avx2". A build for one ISA returns it, and a dispatching build, which
-// holds both, picks AVX-512 on CPUs with it, unless the environment variable
-// `KACHE_HASH_ISA` is `avx2`.
+// "avx2" on x86-64, "neon" on AArch64, or "portable" on the portable code
+// path, which other CPUs take. A build for one ISA returns it, and a
+// dispatching build on x86-64, which holds both of its own, picks AVX-512 on
+// CPUs with it, unless the environment variable `KACHE_HASH_ISA` is `avx2`.
 KACHE_CAPI_EXPORT const char* kache_isa(void) KACHE_NOEXCEPT;
 
 // Returns whether tables of `k`-mers with values of `value_bytes` bytes are

@@ -1,0 +1,49 @@
+# Stress, run by hand or by a push to a `stress/` branch: the concurrent tables' resizing cases of the quick tests, many
+# times each, natively on AArch64, whose weaker memory ordering lets through reorderings that x86-64's doesn't, on Linux
+# and on Apple silicon. A dispatch runs only once this file is on the default branch.
+
+name: Stress
+
+on:
+  push:
+    branches: ['stress/**']
+  workflow_dispatch:
+    inputs:
+      runs:
+        description: Runs of each case
+        type: number
+        default: 100
+
+permissions:
+  contents: read
+
+env:
+  CTEST_OUTPUT_ON_FAILURE: 1
+
+jobs:
+  stress:
+    name: ${{ matrix.system }}, ${{ inputs.runs || 100 }} runs of each resizing case
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04-arm
+            system: Linux (AArch64)
+            compilers: -DCMAKE_C_COMPILER=gcc-14 -DCMAKE_CXX_COMPILER=g++-14
+          - { os: macos-15, system: macOS (Apple silicon) }
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install the compiler and zlib
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y g++-14 zlib1g-dev
+      # The tests take as many threads as the runner has CPUs.
+      - name: Configure
+        run: cmake -S . -B build -DKACHE_HASH_ARCH=native ${{ matrix.compilers }}
+      - name: Build
+        run: cmake --build build -j 4
+      - name: Stress
+        run: >
+          ctest --test-dir build -j 4 --repeat until-fail:${{ inputs.runs || 100 }}
+          -R '^check\.(ecoli|chr21|edge-cases)\.mt-[a-z0-9]+\.T\.cap(100000|10)\.'

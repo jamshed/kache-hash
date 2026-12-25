@@ -1,7 +1,8 @@
 
 # The tests, for CTest, under three labels:
-# - `quick`: the test programs on the small inputs in `data/` (see `data/make-fixtures.py`), a C11 check of the C
-#   interface's header, and a check that the headers', the crate's and CITATION.cff's versions agree;
+# - `quick`: the test programs on the small inputs in `data/` (see `data/make-fixtures.py`), the SIMD primitives'
+#   checks, a C11 check of the C interface's header, and a check that the headers', the crate's and CITATION.cff's
+#   versions agree;
 # - `full`: the programs on the datasets of `scripts/fetch-data.sh small` in `KACHE_HASH_TEST_DATA`, if they are there;
 # - `consumer`: the consumers of installed and fetched builds of kache-hash, in `consumer/`.
 # The programs build with kache-hash's flags, and with their assertions and the library's, whatever the build type.
@@ -33,6 +34,13 @@ kache_hash_test_program(describers describers.cpp)
 kache_hash_test_program(oriented oriented.cpp)
 kache_hash_test_program(oriented-lanes oriented.cpp)
 target_compile_definitions(oriented-lanes PRIVATE KACHE_HASH_LANES=1)  # The lane describer, whatever the ISA.
+kache_hash_test_program(simd simd.cpp)
+kache_hash_test_program(simd-portable simd.cpp)
+target_compile_definitions(simd-portable PRIVATE KACHE_HASH_PORTABLE)  # The portable path, whatever the CPU.
+# The lanes pass 32-byte vectors by value, which GCC's -Wpsabi notes on the portable path, e.g. on x86-64 without AVX.
+foreach(t describers oriented-lanes simd simd-portable)
+    target_compile_options(${t} PRIVATE $<$<CXX_COMPILER_ID:GNU>:-Wno-psabi>)
+endforeach()
 set(KACHE_HASH_TABLE_TESTS oriented oriented-lanes)
 if(TARGET kache_capi)
     kache_hash_test_program(capi capi.cpp)
@@ -90,14 +98,16 @@ endfunction()
 set(fixtures ${CMAKE_CURRENT_SOURCE_DIR}/data)
 kache_hash_test(describers quick 1 describers ${fixtures}/ecoli.fa.gz ${fixtures}/chr21.fa.gz ${fixtures}/reads.fq.gz
                 ${fixtures}/edge-cases.fa)
+kache_hash_test(simd quick 1 simd)
+kache_hash_test(simd.portable quick 1 simd-portable)
 if(TARGET kache_counter)
     kache_hash_test(counter quick ${T} counter check ${CMAKE_CURRENT_BINARY_DIR}/counter-data ${T})
 endif()
 kache_hash_table_tests(ecoli ${fixtures}/ecoli.fa.gz ${fixtures}/chr21.fa.gz quick)
 kache_hash_table_tests(chr21 ${fixtures}/chr21.fa.gz ${fixtures}/ecoli.fa.gz quick)
 
-# A dispatching build's AVX2 tables, which the tests above take only on CPUs without AVX-512.
-if(KACHE_HASH_ARCH STREQUAL "dispatch")
+# A dispatching build's AVX2 tables, on x86-64, which the tests above take only on CPUs without AVX-512.
+if(KACHE_HASH_ARCH STREQUAL "dispatch" AND KACHE_HASH_X86)
     set(avx2 "KACHE_HASH_ISA=avx2;KACHE_HASH_EXPECT_ISA=avx2")
     if(TARGET kache_capi)
         kache_hash_test(capi.ecoli.avx2 quick ${T} capi ${fixtures}/ecoli.fa.gz ${fixtures}/chr21.fa.gz ${T})

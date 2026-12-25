@@ -5,6 +5,7 @@
 
 
 #include "config.hpp"
+#include "arch.hpp"
 #include "DNA_Utility.hpp"
 #include "Kmer.hpp"
 #include "Kmer_Batch.hpp"
@@ -30,8 +31,6 @@
 #include <barrier>
 #include <cassert>
 #include <new>
-
-#include <immintrin.h>
 
 
 namespace kache_hash
@@ -65,7 +64,7 @@ private:
                                                     // this fraction of the main table's capacity, and grows on its own.
     static constexpr double ov_lf = 0.75;   // Load factor at which the overflow table grows.
     static constexpr std::size_t ov_min_cap = 1024; // Fewest keys the overflow table has room for.
-    static constexpr std::size_t B = 32;    // Bucket size: a bucket's checksums fill a 256-bit vector.
+    static constexpr std::size_t B = 32;    // Bucket size: a bucket's checksums fill a 256-bit vector, or two of 128 bits.
 
     typedef uint32_t mask_t;    // A bit per slot of a bucket.
 
@@ -237,10 +236,15 @@ private:
     std::atomic_uint64_t ov_step;   // Number of keys a user adds to the overflow table before flushing its count and checking for growth.
 
 
-    typedef __m256i cs_vec; // A vector of the checksums of a bucket.
+    typedef simd::cs_vec cs_vec;    // A vector of the checksums of a bucket.
 
     // Returns the checksums of the bucket with metadata `md`.
     static cs_vec load_cs(const auto& md);
+
+    // Returns the checksums of the bucket with metadata `md`, read without its
+    // lock: a stale read may only misdirect a prefetch, or miss that the bucket
+    // filled.
+    static cs_vec peek_cs(const auto& md);
 
     // Returns the checksum `c` broadcast to a vector.
     static cs_vec splat_cs(uint8_t c);
@@ -492,7 +496,7 @@ private:
     // batch describer faster. Tests may force either with `KACHE_HASH_LANES`.
 #if defined(KACHE_HASH_LANES)
     static constexpr bool use_lanes = (KACHE_HASH_LANES != 0);
-#elif defined(__AVX512F__)
+#elif defined(KACHE_HASH_AVX512)
     static constexpr bool use_lanes = true;
 #else
     static constexpr bool use_lanes = false;
@@ -1122,29 +1126,35 @@ inline void Streaming_Kmer_Hash_Table<k, mt_, T_, l>::Store::prefetch_frontier(c
 template <uint16_t k, bool mt_, typename T_, uint16_t l>
 inline auto Streaming_Kmer_Hash_Table<k, mt_, T_, l>::load_cs(const auto& md) -> cs_vec
 {
-    return _mm256_load_si256(reinterpret_cast<const __m256i*>(md.cs));
+    return simd::load_cs(md.cs);
+}
+
+
+template <uint16_t k, bool mt_, typename T_, uint16_t l>
+inline auto Streaming_Kmer_Hash_Table<k, mt_, T_, l>::peek_cs(const auto& md) -> cs_vec
+{
+    return simd::peek_cs(md.cs);
 }
 
 
 template <uint16_t k, bool mt_, typename T_, uint16_t l>
 inline auto Streaming_Kmer_Hash_Table<k, mt_, T_, l>::splat_cs(const uint8_t c) -> cs_vec
 {
-    return _mm256_set1_epi8(static_cast<char>(c));
+    return simd::splat_cs(c);
 }
 
 
 template <uint16_t k, bool mt_, typename T_, uint16_t l>
 inline auto Streaming_Kmer_Hash_Table<k, mt_, T_, l>::eq_mask(const cs_vec x, const cs_vec y) -> mask_t
 {
-    return static_cast<uint32_t>(_mm256_movemask_epi8(_mm256_cmpeq_epi8(x, y)));
+    return simd::eq_mask(x, y);
 }
 
 
 template <uint16_t k, bool mt_, typename T_, uint16_t l>
 inline auto Streaming_Kmer_Hash_Table<k, mt_, T_, l>::set_cs(const cs_vec v, const std::size_t j, const uint8_t c) -> cs_vec
 {
-    const auto iota = _mm256_setr_epi8(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31);
-    return _mm256_or_si256(v, _mm256_and_si256(_mm256_cmpeq_epi8(iota, _mm256_set1_epi8(static_cast<char>(j))), _mm256_set1_epi8(static_cast<char>(c))));
+    return simd::set_cs(v, j, c);
 }
 
 
@@ -1209,10 +1219,7 @@ inline void Streaming_Kmer_Hash_Table<k, mt_, T_, l>::buckets_of(const uint64_t*
 template <uint16_t k, bool mt_, typename T_, uint16_t l>
 inline auto Streaming_Kmer_Hash_Table<k, mt_, T_, l>::buckets_of(const typename Kmer_Lanes<k, l>::vec h, const std::size_t cap) -> typename Kmer_Lanes<k, l>::vec
 {
-    typedef typename Kmer_Lanes<k, l>::vec vec;
-    // NB: A single 32-bit multiply per k-mer: denser vector multiplies drop Cascade Lake cores to a lower AVX2 clock.
-    const auto p = _mm256_mul_epu32(reinterpret_cast<__m256i>(h), _mm256_set1_epi64x(static_cast<long long>(cap)));
-    return reinterpret_cast<vec>(_mm256_srli_epi64(p, 32));
+    return simd::mul_hi32(h, cap);
 }
 
 
@@ -1307,7 +1314,7 @@ inline void Streaming_Kmer_Hash_Table<k, mt_, T_, l>::lock(const std::size_t b)
                 if(!(cur & Metadata::lock_mask) && __sync_bool_compare_and_swap(&w, cur, cur | Metadata::lock_mask))
                     break;
 
-                _mm_pause();
+                cpu_relax();
             }
 }
 
@@ -1475,7 +1482,7 @@ template <uint16_t k, bool mt_, typename T_, uint16_t l>
 inline bool Streaming_Kmer_Hash_Table<k, mt_, T_, l>::insert_at_resize(const flat_t& x, const uint8_t c, const uint64_t h, const bool sec, std::size_t p, std::size_t q)
 {
     const auto zero = zero_cs();
-    const auto full = [&](const std::size_t i){ return eq_mask(load_cs(md_new(i)), zero) == 0; };
+    const auto full = [&](const std::size_t i){ return eq_mask(peek_cs(md_new(i)), zero) == 0; };  // Without the lock.
 
     // A full primary bucket's spill mark is tested without its lock, and set with it.
     const auto b = bucket_of(h);
@@ -1496,8 +1503,9 @@ inline bool Streaming_Kmer_Hash_Table<k, mt_, T_, l>::insert_at_resize(const fla
     if(locked)
         lock_ordered<true>(p, q);
 
-    const auto c_vec_p = load_cs(md_new(p));
-    const auto c_vec_q = load_cs(md_new(q));
+    // Without the locks only if both buckets are full, as they then stay.
+    const auto c_vec_p = peek_cs(md_new(p));
+    const auto c_vec_q = peek_cs(md_new(q));
 
     const auto cmp_p = eq_mask(c_vec_p, zero);
     const auto cmp_q = eq_mask(c_vec_q, zero);
@@ -1770,7 +1778,7 @@ inline void Streaming_Kmer_Hash_Table<k, mt_, T_, l>::resize()
             const auto stage = [&](Pending& e)
             {
                 const auto i = bucket_of(e.h);
-                const auto empty = eq_mask(load_cs(md(i)), zero_cs());
+                const auto empty = eq_mask(peek_cs(md(i)), zero_cs());
                 if(empty)
                     T.template prefetch_slot<true>(i, std::countr_zero(empty));
                 else
@@ -2371,7 +2379,7 @@ inline void Streaming_Kmer_Hash_Table<k, mt_, T_, l>::prefetch_slot(const Kmer_D
     const auto i = (insert_ ? bucket_of(d.h) : bucket_of(d));
     // NB: Without the bucket's lock, an insert may read these checksums as others write them; they only steer
     // prefetches, which a stale read misdirects at worst.
-    const auto c_vec = load_cs(md(i));
+    const auto c_vec = peek_cs(md(i));
     const auto cand = eq_mask(c_vec, splat_cs(d.c));
     if(!cand)
     {

@@ -46,7 +46,7 @@ inline constexpr V_ wang_u64(V_ x)
 template <typename V_ = uint64_t>
 inline constexpr V_ checksum_hash(const V_ x)
 {
-#ifdef __AVX512F__
+#if defined(KACHE_HASH_AVX512)
     return wang_u64(x);
 #else
     return x * 0x9E3779B97F4A7C15ull;

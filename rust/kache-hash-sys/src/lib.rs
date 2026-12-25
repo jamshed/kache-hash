@@ -2,12 +2,13 @@
 //! interface library's build: concurrent tables of k-mers, i.e. sets of k-mers, and maps from k-mers to unsigned values
 //! of 8, 16, 32, or 64 bits. The crate `kache-hash` wraps them in a safe interface.
 //!
-//! The build compiles the library with the `cc` crate, for an x86-64 CPU with AVX2 at least: for the ISA that
-//! `KACHE_HASH_ARCH` names, if set, `native`, `x86-64-v3`, `x86-64-v4`, `dispatch`, or `none` for the compiler's own
-//! flags; otherwise for the native CPU if rustc targets it (`-C target-cpu=native`), for x86-64-v4 if rustc's target
-//! features include AVX-512's, and for both x86-64-v3 and x86-64-v4 otherwise, as `dispatch` does. A dispatching
-//! library holds the tables' builds for both, and picks one at runtime: AVX-512's on CPUs with it, unless the
-//! environment variable `KACHE_HASH_ISA` is `avx2`; `kache_isa` returns which.
+//! The build compiles the library with the `cc` crate: for the ISA that `KACHE_HASH_ARCH` names, if set, `native`,
+//! `x86-64-v3`, `x86-64-v4`, `dispatch`, or `none` for the compiler's own flags; otherwise for the native CPU if rustc
+//! targets it (`-C target-cpu=native`), for x86-64-v4 if rustc's target features include AVX-512's, and as `dispatch`
+//! does otherwise. On x86-64, which takes AVX2 at least, a dispatching library holds the tables' builds for x86-64-v3
+//! and x86-64-v4, and picks one at runtime: AVX-512's on CPUs with it, unless the environment variable
+//! `KACHE_HASH_ISA` is `avx2`. Elsewhere, `dispatch` builds for the target's baseline: with NEON on AArch64, and on a
+//! portable code path on other CPUs. `kache_isa` returns the ISA that the tables run.
 
 #![no_std]
 #![allow(non_camel_case_types)]

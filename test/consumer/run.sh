@@ -25,9 +25,12 @@ elif sandbox-exec -p '(version 1)(allow default)(deny network*)' true 2> /dev/nu
 fi
 echo "kache-hash builds offline: ${offline[*]:-not enforced on this platform}"
 
-# Direct compiles for pkg-config take the architecture of the CMake builds.
-cflags=""
-[[ " $* " == *" -DCMAKE_OSX_ARCHITECTURES=x86_64 "* ]] && cflags="-arch x86_64"
+# Direct compiles for pkg-config take the architecture of the CMake builds, and the table takes AVX2 on x86-64.
+cflags="" cpu="$(uname -m)"
+for a in x86_64 arm64; do
+    [[ " $* " == *" -DCMAKE_OSX_ARCHITECTURES=${a} "* ]] && cflags="-arch ${a}" cpu="${a}"
+done
+avx2=""; [ "${cpu}" = x86_64 ] && avx2="-mavx2"
 
 cases=0; fail=0
 run() # Runs the consumers `$3...` built in the directory `$2`, as the case `$1`.
@@ -76,7 +79,7 @@ pkg_config() # Builds the consumers with pkg-config's flags for the prefix `$2`,
     mkdir -p "${dir}"
     if cc ${cflags} -std=c99 -Wall -Wextra -Wpedantic -Werror "${here}/capi.c" -o "${dir}/capi" \
             $(pkg-config --cflags --libs kache_capi) -Wl,-rpath,"${lib}" &&
-       c++ ${cflags} -std=c++20 -mavx2 "${here}/table.cpp" -o "${dir}/table" \
+       c++ ${cflags} -std=c++20 ${avx2} "${here}/table.cpp" -o "${dir}/table" \
             $(pkg-config --cflags --libs kache_hash); then
         run "pkg-config/${name}" "${dir}" table capi
         linked "pkg-config/${name}" "${dir}" "${want}" capi:kache_capi

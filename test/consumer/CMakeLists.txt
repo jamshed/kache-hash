@@ -15,9 +15,16 @@ else()
     find_package(kache_hash REQUIRED COMPONENTS capi counter)
 endif()
 
-# The table, whose ISA flags are its consumer's.
+# The table, whose ISA flags are its consumer's: AVX2's at least, on x86-64.
 add_executable(table table.cpp)
-target_compile_options(table PRIVATE -mavx2)
+if(APPLE AND CMAKE_OSX_ARCHITECTURES)
+    set(target_cpu ${CMAKE_OSX_ARCHITECTURES})
+else()
+    set(target_cpu ${CMAKE_SYSTEM_PROCESSOR})
+endif()
+if(target_cpu MATCHES "^(x86_64|AMD64|amd64)$")
+    target_compile_options(table PRIVATE -mavx2)
+endif()
 target_link_libraries(table PRIVATE kache_hash::kache_hash)
 
 # The C interface, from C99.
